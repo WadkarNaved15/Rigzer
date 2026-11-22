@@ -359,6 +359,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
               <MessageBubble
                 msg={msg}
                 currentUser={currentUser}
+                activeUserName={activeUserName}
                 isMenuOpen={openMenuId === (msg._id || msg.tempId)}
                 onToggleMenu={onToggleMenu}
                 onDelete={onDeleteMessage}
