@@ -5,6 +5,7 @@ import { Message, MediaViewerState } from "./types";
 interface MessageBubbleProps {
   msg: Message;
   currentUser: string | undefined;
+  activeUserName?: string;
   isMenuOpen: boolean;
   onToggleMenu: (id: string) => void;
   onDelete: (messageId: string) => void;
@@ -16,6 +17,7 @@ interface MessageBubbleProps {
 const MessageBubble: React.FC<MessageBubbleProps> = ({
   msg,
   currentUser,
+  activeUserName,
   isMenuOpen,
   onToggleMenu,
   onDelete,
@@ -162,7 +164,9 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
               aria-label="Jump to replied message"
             >
               <p className="text-[11px] font-semibold text-white/70 mb-0.5">
-                {msg.replyTo.senderId === currentUser ? "You" : "Reply"}
+                {msg.replyTo.senderId === currentUser
+  ? "You"
+  : activeUserName || "Reply"}
               </p>
 
               {msg.replyTo.mediaType === "image" && (

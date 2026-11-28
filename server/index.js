@@ -7,7 +7,7 @@ import session from "express-session";
 import { RedisStore } from "connect-redis";
 import dns from "dns";
 import passport from "passport";
-import "./passportConfig.js"
+import "./passportConfig.js";
 import http from "http";
 import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import s3 from "./s3.js";
@@ -21,10 +21,18 @@ import { sessionStreams } from "./services/sessionStream.js";
 import { initializeSessionPubSub } from "./services/sessionPubSub.js";
 import { initGeoService } from "./services/geoService.js";
 import { sendEventToQueue } from "./utils/sendEventToQueue.js";
+import {
+  encryptMessageText,
+  buildEncryptedReplyPreview,
+  decryptMessageDoc,
+} from "./utils/messageCrypto.js";
+import { initMessageEncryption } from "./utils/messageKeyManager.js";
 import cacheService from "./services/cacheService.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import jwt from "jsonwebtoken";
+import crypto from "crypto";
 
 // ✅ Import your existing Redis client
 import redisClient from "./config/redis.js";
@@ -32,13 +40,15 @@ import startCleanupWorker from "./services/sessionCleanupWorker.js";
 
 // ROUTES
 import User from "./models/User.js";
+import Session from "./models/Session.js";
+import AllPost from "./models/Allposts.js";
 import modelUploadRouter from "./routes/compression.js";
 import internalNotificationRoutes from "./routes/internalNotification.js";
 import chatMediaUpload from "./routes/chatMediaUpload.js";
 import deviceMiddleware from "./middlewares/deviceMiddleware.js";
 import ArticleRoutes from "./routes/articlesRoutes.js";
 import allPostRoutes from "./routes/allPosts.js";
-import gameStatus from "./routes/gameStatus.js"
+import gameStatus from "./routes/gameStatus.js";
 import authRoutes from "./routes/auth.js";
 import adRoutes from "./routes/adRoutes.js";
 import prerollAdRoutes from "./routes/prerollAd.js";
@@ -51,12 +61,12 @@ import Chat from "./models/Chat.js";
 import chatRequestRoutes from "./routes/chatRequestRoutes.js";
 import messageRoutes from "./routes/messageRoutes.js";
 import feedBackRoutes from "./routes/feedback.js";
-import homeFeedbackRoutes from "./routes/feedbackRoutes.js"
-import gameFeedbackRoutes from "./routes/gameFeedbackRoutes.js"
+import homeFeedbackRoutes from "./routes/feedbackRoutes.js";
+import gameFeedbackRoutes from "./routes/gameFeedbackRoutes.js";
 import streamFeedbackRoutes from "./routes/streamFeedback.js";
 import commentRoutes from "./routes/comment.js";
 import gameRoutes from "./routes/gameRoutes.js";
-import interactionRoutes from "./routes/interactions.js"
+import interactionRoutes from "./routes/interactions.js";
 import gameZip from "./routes/game.js";
 import devlogsRoutes from "./routes/devlogs.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
@@ -74,8 +84,8 @@ import sessionRoutes from "./routes/sessions.js";
 import internalRoutes from "./routes/internal.js";
 import pocketRoutes from "./routes/pocket.js";
 import creatorAnalyticsRoutes from "./routes/CreatorAnalytics.js";
-import analyticsRoutes from "./routes/analytics.js"
-import gamePostRoutes from "./routes/gamePosts.js"
+import analyticsRoutes from "./routes/analytics.js";
+import gamePostRoutes from "./routes/gamePosts.js";
 
 import streamProxyRouter, { handleWsUpgrade } from "./routes/streamProxy.js";
 import adminCreditsRoutes from "./routes/adminCredits.js";
@@ -85,7 +95,7 @@ import AdminSponsoredGamesRouter from "./routes/adminSponsoredGames.js";
 
 import RazorpayWebhookRouter from "./routes/razorpayWebhook.js";
 
-import adminRouter from "./routes/admin.js"
+import adminRouter from "./routes/admin.js";
 
 dotenv.config();
 
@@ -101,10 +111,7 @@ if (!fs.existsSync(LOG_DIR)) {
 function getLogFilePath() {
   const date = new Date().toISOString().slice(0, 10);
 
-  return path.join(
-    LOG_DIR,
-    `backend-${date}.log`
-  );
+  return path.join(LOG_DIR, `backend-${date}.log`);
 }
 
 function formatLogArgument(arg) {
@@ -126,25 +133,15 @@ function formatLogArgument(arg) {
 function writeToLogFile(level, args) {
   try {
     const timestamp = new Date().toISOString();
-    const message = args
-      .map(formatLogArgument)
-      .join(" ");
+    const message = args.map(formatLogArgument).join(" ");
 
-    const instanceId =
-      process.env.INSTANCE_ID || "unknown-instance";
+    const instanceId = process.env.INSTANCE_ID || "unknown-instance";
 
-    const line =
-      `[${timestamp}] [${level}] [instance=${instanceId}] ${message}\n`;
+    const line = `[${timestamp}] [${level}] [instance=${instanceId}] ${message}\n`;
 
-    fs.appendFileSync(
-      getLogFilePath(),
-      line,
-      "utf8"
-    );
+    fs.appendFileSync(getLogFilePath(), line, "utf8");
   } catch (error) {
-    process.stderr.write(
-      `[LOGGER ERROR] ${error.message}\n`
-    );
+    process.stderr.write(`[LOGGER ERROR] ${error.message}\n`);
   }
 }
 
@@ -167,9 +164,7 @@ console.error = (...args) => {
   writeToLogFile("ERROR", args);
 };
 
-console.log(
-  `File logging initialized: ${getLogFilePath()}`
-);
+console.log(`File logging initialized: ${getLogFilePath()}`);
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -177,8 +172,6 @@ const PORT = process.env.PORT || 5000;
 // ============================================
 // REDIS CLIENT SETUP
 // ============================================
-// ✅ Use your existing redisClient for session store
-// Create a separate pub/sub client for Socket.IO adapter
 const redisIoPubClient = createClient({
   username: "default",
   password: process.env.REDIS_PASSWORD,
@@ -199,9 +192,34 @@ const redisIoSubClient = createClient({
   },
 });
 
-// Handle errors
-redisIoPubClient.on("error", (err) => console.error("❌ Redis IO Pub Client Error:", err));
-redisIoSubClient.on("error", (err) => console.error("❌ Redis IO Sub Client Error:", err));
+redisIoPubClient.on("error", (err) =>
+  console.error("❌ Redis IO Pub Client Error:", err)
+);
+redisIoSubClient.on("error", (err) =>
+  console.error("❌ Redis IO Sub Client Error:", err)
+);
+
+// ============================================
+// SOCKET RATE LIMITER (Redis-backed)
+// ============================================
+const MAX_PLAINTEXT_MESSAGE_LENGTH = 3500;
+
+async function checkSocketRateLimit(userId, action, maxRequests, windowSeconds) {
+  try {
+    const key = `ratelimit:socket:${action}:${userId}`;
+    const count = await redisClient.incr(key);
+
+    if (count === 1) {
+      await redisClient.expire(key, windowSeconds);
+    }
+
+    return count <= maxRequests;
+  } catch (err) {
+    console.error("Socket rate limit check failed:", err);
+    // Fail open so chat stays usable if Redis has a transient hiccup
+    return true;
+  }
+}
 
 // ============================================
 // MIDDLEWARE
@@ -254,7 +272,6 @@ app.use(async (req, res, next) => {
     }
 
     return streamProxyRouter(req, res, next);
-
   } catch (err) {
     console.error("[STREAM] Validation error:", err);
 
@@ -267,30 +284,39 @@ const isProduction = process.env.NODE_ENV === "production";
 
 const corsWhitelist = isProduction
   ? [
-    "https://www.rigzer.com",
-    "https://rigzer.com",
-    "https://stream.rigzer.com",
-    /^https:\/\/.*\.stream\.rigzer\.com$/,
-    process.env.FRONTEND_URL,
-  ].filter(Boolean)
+      "https://www.rigzer.com",
+      "https://rigzer.com",
+      "https://stream.rigzer.com",
+      /^https:\/\/.*\.stream\.rigzer\.com$/,
+      process.env.FRONTEND_URL,
+    ].filter(Boolean)
   : [
-    "http://localhost:5173",
-    "https://localhost:5173",
+      "http://localhost:5173",
+      "https://localhost:5173",
 
-    // Your development frontend
-    process.env.FRONTEND_URL,
+      // Your development frontend
+      process.env.FRONTEND_URL,
 
-    // Dev stream domain
-    "https://dev-stream.rigzer.com",
-    /^https:\/\/.*\.dev-stream\.rigzer\.com$/,
+      // Dev stream domain
+      "https://dev-stream.rigzer.com",
+      /^https:\/\/.*\.dev-stream\.rigzer\.com$/,
+    ].filter(Boolean);
 
-  ].filter(Boolean);
+function isAllowedOrigin(origin) {
+  if (!origin) return false;
+
+  return corsWhitelist.some((entry) => {
+    if (typeof entry === "string") {
+      return entry === origin;
+    }
+
+    return entry.test(origin);
+  });
+}
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests without Origin, such as server-to-server requests,
-      // Postman, curl, health checks, etc.
       if (!origin) {
         return callback(null, true);
       }
@@ -318,18 +344,14 @@ app.use(
   })
 );
 
-app.use(
-  "/api/webhooks",
-  RazorpayWebhookRouter
-);
-
+app.use("/api/webhooks", RazorpayWebhookRouter);
 
 app.set("trust proxy", 1);
-app.use(express.json({ limit: '200mb' }));
-app.use(express.urlencoded({ extended: true, limit: '200mb' }));
+app.use(express.json({ limit: "200mb" }));
+app.use(express.urlencoded({ extended: true, limit: "200mb" }));
 
 app.use(cookieParser());
-app.use(deviceMiddleware)
+app.use(deviceMiddleware);
 
 // ============================================
 // EXPRESS SESSION STORE (Redis-backed)
@@ -344,16 +366,15 @@ app.use(
     saveUninitialized: true,
     cookie: {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production', // HTTPS only in production
-      maxAge: 24 * 60 * 60 * 1000, // 24 hours
-      sameSite: 'lax',
-    }
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 24 * 60 * 60 * 1000,
+      sameSite: "lax",
+    },
   })
 );
 
 app.use(passport.initialize());
 app.use(passport.session());
-
 
 // ============================================
 // ROUTES
@@ -397,7 +418,7 @@ app.use("/api/internal", internalRoutes);
 app.use("/api/pockets", pocketRoutes);
 app.use("/api/creatorAnalytics", creatorAnalyticsRoutes);
 app.use("/api/analytics", analyticsRoutes);
-app.use("/api/gamePosts", gamePostRoutes)
+app.use("/api/gamePosts", gamePostRoutes);
 
 // Admin routes (protected by your isAdmin middleware)
 app.use("/api/admin", adminRouter);
@@ -432,13 +453,12 @@ app.get("/health", async (req, res) => {
   });
 });
 
-
 app.get("/stream-speed-test", (req, res) => {
   try {
     const bytes = Math.min(
       parseInt(req.query.bytes || "1048576", 10),
       5 * 1024 * 1024
-    ); // max 5 MB
+    );
 
     const payload = Buffer.alloc(bytes, "a");
 
@@ -463,19 +483,15 @@ app.get("/stream-speed-test", (req, res) => {
 const server = http.createServer(app);
 
 server.on("upgrade", (req, socket, head) => {
-  const host = req.headers.host
-    ?.split(":")[0]
-    .toLowerCase();
+  const host = req.headers.host?.split(":")[0].toLowerCase();
 
   const streamDomain = process.env.STREAM_DOMAIN?.toLowerCase();
 
-  if (
-    streamDomain &&
-    host?.endsWith(`.${streamDomain}`)
-  ) {
+  if (streamDomain && host?.endsWith(`.${streamDomain}`)) {
     handleWsUpgrade(req, socket, head);
   }
 });
+
 // SOCKET.IO (Real-Time Chat) with Redis Adapter
 const io = new Server(server, {
   cors: {
@@ -484,8 +500,97 @@ const io = new Server(server, {
   },
 });
 
+// ============================================
+// SOCKET.IO AUTHENTICATION
+// ============================================
+
+function parseCookies(cookieHeader = "") {
+  const cookies = {};
+
+  for (const part of cookieHeader.split(";")) {
+    const separatorIndex = part.indexOf("=");
+
+    if (separatorIndex === -1) continue;
+
+    const name = part.slice(0, separatorIndex).trim();
+    const value = part.slice(separatorIndex + 1).trim();
+
+    try {
+      cookies[name] = decodeURIComponent(value);
+    } catch {
+      cookies[name] = value;
+    }
+  }
+
+  return cookies;
+}
+
+io.use(async (socket, next) => {
+  try {
+    const origin = socket.handshake.headers.origin;
+
+    if (!isAllowedOrigin(origin)) {
+      return next(new Error("Origin not allowed"));
+    }
+
+    const cookies = parseCookies(socket.handshake.headers.cookie || "");
+
+    const token = cookies.token;
+    const deviceId = cookies.device_id;
+
+    if (!token || !deviceId) {
+      return next(new Error("Authentication required"));
+    }
+
+    let decoded;
+
+    try {
+      decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+    } catch {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+    }
+
+    if (!decoded?.id || !mongoose.isValidObjectId(decoded.id)) {
+      return next(new Error("Invalid authentication token"));
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+
+    const session = await Session.findOne({
+      tokenHash,
+      deviceId,
+      userId: decoded.id,
+    });
+
+    if (!session) {
+      return next(new Error("Session expired"));
+    }
+
+    const user = await User.findById(decoded.id)
+      .select("_id username avatar")
+      .lean();
+
+    if (!user) {
+      return next(new Error("User not found"));
+    }
+
+    socket.data.userId = user._id.toString();
+
+    Session.updateOne(
+      { _id: session._id },
+      { $set: { lastUsed: new Date() } }
+    ).catch((err) => {
+      console.error("Socket session update failed:", err);
+    });
+
+    next();
+  } catch (err) {
+    console.error("Socket authentication failed:", err.message);
+    next(new Error("Authentication failed"));
+  }
+});
+
 // Attach Redis adapter to Socket.IO
-// This makes io.to(chatId).emit() and room membership work across all backends
 io.adapter(createAdapter(redisIoPubClient, redisIoSubClient));
 
 app.use("/api/internal-notify", internalNotificationRoutes(io));
@@ -494,110 +599,273 @@ app.use("/api/internal-notify", internalNotificationRoutes(io));
 // SOCKET.IO EVENT HANDLERS
 // ============================================
 io.on("connection", (socket) => {
-  console.log("Socket connected:", socket.id);
+  const userId = socket.data.userId;
 
-  // Join user presence
-  socket.on("join", async (userId) => {
-    socket.userId = userId;
-    socket.join(`user-${userId}`);
+  socket.join(`user-${userId}`);
 
-    // Add to Redis presence set
+  const registerPresence = async () => {
     try {
-      await redisClient.sAdd(`online-users`, userId);
-      const onlineUsers = await redisClient.sMembers(`online-users`);
+      await redisClient.sAdd("online-users", userId);
 
-      console.log("User joined:", userId);
+      const onlineUsers = await redisClient.sMembers("online-users");
 
-      // Emit to everyone that this user is online
       io.emit("user-online", userId);
-
-      // Send full list to newly connected socket
       socket.emit("online-users", onlineUsers);
     } catch (err) {
       console.error("Error adding user to presence:", err);
     }
-  });
+  };
 
-  // Join chat room
-  socket.on("join_chat", (chatId) => {
-    socket.join(chatId);
-    console.log("Joined chat room:", chatId);
-  });
+  registerPresence();
 
-  // Leave chat room
-  socket.on("leave_chat", (chatId) => {
-    socket.leave(chatId);
-    console.log("Left chat room:", chatId);
-  });
+  // ============================================
+  // SECURE CHAT ROOM JOIN
+  // ============================================
 
-  // Send Post
-  socket.on("send_post", async (data) => {
+  socket.on("join_chat", async (chatId, ack) => {
     try {
-      const { chatId, senderId, receiverId, postId } = data;
+      if (!mongoose.isValidObjectId(chatId)) {
+        return ack?.({
+          success: false,
+          message: "Invalid chat ID",
+        });
+      }
 
-      let finalChatId = chatId;
-      let chat = null;
+      const chat = await Chat.findOne({
+        _id: chatId,
+        participants: userId,
+      })
+        .select("_id status")
+        .lean();
+
+      if (!chat || chat.status === "declined") {
+        return ack?.({
+          success: false,
+          message: "You are not authorized to join this chat",
+        });
+      }
+
+      socket.join(chat._id.toString());
+
+      ack?.({
+        success: true,
+        chatId: chat._id.toString(),
+      });
+    } catch (err) {
+      console.error("join_chat error:", err);
+
+      ack?.({
+        success: false,
+        message: "Unable to join chat",
+      });
+    }
+  });
+
+  socket.on("leave_chat", (chatId) => {
+    if (!mongoose.isValidObjectId(chatId)) return;
+
+    socket.leave(chatId.toString());
+  });
+
+  // ============================================
+  // SECURE POST SHARING
+  // ============================================
+
+  socket.on("send_post", async (data, ack) => {
+    const userId = socket.data.userId;
+
+    const respond = (result) => {
+      if (typeof ack === "function") {
+        ack(result);
+      }
+    };
+
+    try {
+      const withinLimit = await checkSocketRateLimit(
+        userId,
+        "send_post",
+        15,
+        10
+      );
+
+      if (!withinLimit) {
+        return respond({
+          success: false,
+          message: "You are sharing posts too quickly. Please slow down.",
+        });
+      }
+
+      if (!data || typeof data !== "object") {
+        return respond({
+          success: false,
+          message: "Invalid request",
+        });
+      }
+
+      const {
+        chatId,
+        receiverId: requestedReceiverId,
+        postId,
+        tempId,
+      } = data;
+
+      if (!mongoose.isValidObjectId(postId)) {
+        return respond({
+          success: false,
+          message: "Invalid post",
+        });
+      }
+
+      const post = await AllPost.findById(postId)
+        .select("_id user type")
+        .lean();
+
+      if (!post) {
+        return respond({
+          success: false,
+          message: "Post not found",
+        });
+      }
+
+      let chat;
       let isNewChat = false;
 
-      // ----------------------------------------
-      // Find or create chat
-      // ----------------------------------------
-      if (!finalChatId) {
-        const participants = [senderId, receiverId].sort();
+      if (chatId) {
+        if (!mongoose.isValidObjectId(chatId)) {
+          return respond({
+            success: false,
+            message: "Invalid chat ID",
+          });
+        }
+
+        chat = await Chat.findOne({
+          _id: chatId,
+          participants: userId,
+        }).lean();
+
+        if (!chat) {
+          return respond({
+            success: false,
+            message: "Chat not found or unauthorized",
+          });
+        }
+      } else {
+        if (
+          !mongoose.isValidObjectId(requestedReceiverId) ||
+          requestedReceiverId === userId
+        ) {
+          return respond({
+            success: false,
+            message: "Invalid receiver",
+          });
+        }
+
+        const participants = [userId, requestedReceiverId].sort();
         const chatKey = participants.join("_");
 
         chat = await Chat.findOne({ chatKey }).lean();
 
         if (!chat) {
-          chat = await Chat.create({
-            participants,
-            chatKey,
-            requestedBy: senderId,
-            status: "pending",
-          });
+          try {
+            chat = await Chat.create({
+              participants,
+              chatKey,
+              requestedBy: userId,
+              status: "pending",
+            });
 
-          isNewChat = true;
+            isNewChat = true;
+          } catch (err) {
+            if (err.code !== 11000) {
+              throw err;
+            }
 
-          await sendEventToQueue({
-            type: "CHAT_REQUEST",
-            actorId: senderId,
-            recipientId: receiverId,
-            chatId: chat._id,
-            createdAt: new Date(),
-          });
+            chat = await Chat.findOne({ chatKey }).lean();
+          }
         }
-
-        finalChatId = chat._id;
-        socket.join(finalChatId.toString());
-        console.log("Joined chat room:", finalChatId);
-      } else {
-        // Existing chat → fetch only what we need
-        chat = await Chat.findById(finalChatId)
-          .select("status")
-          .lean();
       }
 
-      // ----------------------------------------
-      // Save message
-      // ----------------------------------------
+      if (!chat) {
+        return respond({
+          success: false,
+          message: "Unable to find or create chat",
+        });
+      }
+
+      const participantIds = chat.participants.map((id) => id.toString());
+
+      if (!participantIds.includes(userId)) {
+        return respond({
+          success: false,
+          message: "Unauthorized chat access",
+        });
+      }
+
+      if (chat.status === "declined") {
+        return respond({
+          success: false,
+          message: "This chat request was declined",
+        });
+      }
+
+      if (
+        chat.status === "pending" &&
+        chat.requestedBy?.toString() !== userId
+      ) {
+        return respond({
+          success: false,
+          message: "Accept the chat request before replying",
+        });
+      }
+
+      if (!["pending", "accepted"].includes(chat.status)) {
+        return respond({
+          success: false,
+          message: "Chat is not available",
+        });
+      }
+
+      const finalReceiverId = participantIds.find((id) => id !== userId);
+
+      if (!finalReceiverId) {
+        return respond({
+          success: false,
+          message: "Invalid chat participants",
+        });
+      }
+
+      const finalChatId = chat._id.toString();
+
       const message = await Message.create({
         chatId: finalChatId,
-        receiverId,
-        senderId,
+        senderId: userId,
+        receiverId: finalReceiverId,
         messageType: "post",
-        sharedPostId: postId,
+        sharedPostId: post._id,
       });
 
       if (isNewChat) {
-        const sender = await User.findById(senderId)
+        try {
+          await sendEventToQueue({
+            type: "CHAT_REQUEST",
+            actorId: userId,
+            recipientId: finalReceiverId,
+            chatId: finalChatId,
+            createdAt: new Date(),
+          });
+        } catch (err) {
+          console.error("Post share chat request queue error:", err);
+        }
+
+        const sender = await User.findById(userId)
           .select("_id username avatar")
           .lean();
 
         if (sender) {
-          io.to(`user-${receiverId}`).emit("new-chat-request", {
+          io.to(`user-${finalReceiverId}`).emit("new-chat-request", {
             chatId: finalChatId,
             status: chat.status,
-            requestedBy: senderId,
+            requestedBy: userId,
             user: {
               id: sender._id,
               name: sender.username,
@@ -607,66 +875,99 @@ io.on("connection", (socket) => {
         }
       }
 
-      // ----------------------------------------
-      // Emit message
-      // ----------------------------------------
       const messageData = {
         _id: message._id,
+        tempId,
         chatId: finalChatId,
-        senderId,
-        receiverId,
+        senderId: userId,
+        receiverId: finalReceiverId,
         messageType: "post",
-        sharedPostId: postId,
+        sharedPostId: post._id,
         createdAt: message.createdAt,
       };
-      const cacheKey = `chat:messages:${finalChatId}`;
+
       try {
+        const cacheKey = `chat:messages:${finalChatId}`;
         const pipeline = redisClient.multi();
 
-        // Add newest message
         pipeline.rPush(cacheKey, JSON.stringify(messageData));
-
-        // Keep only the latest 31 messages
         pipeline.lTrim(cacheKey, -31, -1);
-
-        // Refresh cache expiry
         pipeline.expire(cacheKey, 60 * 60 * 6);
 
         await pipeline.exec();
       } catch (err) {
-        console.error("Redis chat cache update failed:", err);
+        console.error("Post share Redis cache update failed:", err);
       }
 
       io.to(finalChatId).emit("receive-message", messageData);
 
-      // ----------------------------------------
-      // Emit unread badge
-      // ----------------------------------------
-      if (chat?.status !== "declined") {
+      try {
         const receiverOnline = await redisClient.sIsMember(
           "online-users",
-          receiverId
+          finalReceiverId
         );
 
         if (receiverOnline) {
-          io.to(`user-${receiverId}`).emit("new-unread-message", {
-            senderId,
+          io.to(`user-${finalReceiverId}`).emit("new-unread-message", {
+            senderId: userId,
             chatId: finalChatId,
           });
         }
+      } catch (err) {
+        console.error("Post share unread notification error:", err);
       }
+
+      respond({
+        success: true,
+        chatId: finalChatId,
+        messageId: message._id,
+      });
     } catch (err) {
       console.error("send_post error:", err);
+
+      respond({
+        success: false,
+        message: "Failed to share post",
+      });
     }
   });
 
-  // Normal message
+  // ============================================
+  // NORMAL MESSAGE (Encrypted at rest + Rate limited)
+  // ============================================
+
   socket.on("send-message", async (msg, ack) => {
+    const userId = socket.data.userId;
+
+    const respond = (data) => {
+      if (typeof ack === "function") ack(data);
+    };
+
     try {
-      let {
+      const withinLimit = await checkSocketRateLimit(
+        userId,
+        "send_message",
+        20,
+        10
+      );
+
+      if (!withinLimit) {
+        return respond({
+          success: false,
+          message: "You are sending messages too quickly. Please slow down.",
+        });
+      }
+
+      if (!msg || typeof msg !== "object") {
+        return respond({
+          success: false,
+          message: "Invalid message",
+        });
+      }
+
+      const {
         chatId,
-        senderId,
-        receiverId,
+        receiverId: requestedReceiverId,
         text,
         mediaUrl,
         mediaKey,
@@ -675,115 +976,268 @@ io.on("connection", (socket) => {
         tempId,
       } = msg;
 
-      let finalChatId = chatId;
-      let chat = null;
+      const normalizedText = typeof text === "string" ? text.trim() : "";
+
+      if (!normalizedText && !mediaUrl) {
+        return respond({
+          success: false,
+          message: "Message cannot be empty",
+        });
+      }
+
+      if (normalizedText.length > MAX_PLAINTEXT_MESSAGE_LENGTH) {
+        return respond({
+          success: false,
+          message: `Message cannot exceed ${MAX_PLAINTEXT_MESSAGE_LENGTH} characters`,
+        });
+      }
+
+      let chat;
       let isNewChat = false;
 
-      // ----------------------------------------
-      // Find or create chat
-      // ----------------------------------------
-      if (!finalChatId) {
-        const participants = [senderId, receiverId].sort();
+      // ============================================
+      // FIND OR CREATE CHAT
+      // ============================================
+
+      if (chatId) {
+        if (!mongoose.isValidObjectId(chatId)) {
+          return respond({
+            success: false,
+            message: "Invalid chat ID",
+          });
+        }
+
+        chat = await Chat.findOne({
+          _id: chatId,
+          participants: userId,
+        }).lean();
+
+        if (!chat) {
+          return respond({
+            success: false,
+            message: "Chat not found or unauthorized",
+          });
+        }
+      } else {
+        if (
+          !mongoose.isValidObjectId(requestedReceiverId) ||
+          requestedReceiverId === userId
+        ) {
+          return respond({
+            success: false,
+            message: "Invalid receiver",
+          });
+        }
+
+        const participants = [userId, requestedReceiverId].sort();
         const chatKey = participants.join("_");
 
         chat = await Chat.findOne({ chatKey }).lean();
 
         if (!chat) {
-          chat = await Chat.create({
-            participants,
-            chatKey,
-            requestedBy: senderId,
-            status: "pending",
-          });
+          try {
+            chat = await Chat.create({
+              participants,
+              chatKey,
+              requestedBy: userId,
+              status: "pending",
+            });
 
-          isNewChat = true;
+            isNewChat = true;
+          } catch (err) {
+            if (err.code !== 11000) throw err;
 
-          await sendEventToQueue({
-            type: "CHAT_REQUEST",
-            actorId: senderId,
-            recipientId: receiverId,
-            chatId: chat._id,
-            createdAt: new Date(),
-          });
+            chat = await Chat.findOne({ chatKey }).lean();
+          }
         }
-
-        finalChatId = chat._id;
-        socket.join(finalChatId.toString());
-        console.log("Joined chat room:", finalChatId);
-      } else {
-        // Existing chat → fetch only the fields we actually need
-        chat = await Chat.findById(finalChatId)
-          .select("status")
-          .lean();
       }
 
-      // Tell the sender the authoritative chat ID
-      if (typeof ack === "function") {
-        ack({
-          success: true,
-          chatId: finalChatId.toString(),
+      if (!chat) {
+        return respond({
+          success: false,
+          message: "Unable to find or create chat",
         });
       }
 
-      // ----------------------------------------
-      // Resolve and validate reply
-      // ----------------------------------------
+      // ============================================
+      // VALIDATE CHAT STATUS AND PARTICIPANTS
+      // ============================================
+
+      const participantIds = chat.participants.map((id) => id.toString());
+
+      if (!participantIds.includes(userId)) {
+        return respond({
+          success: false,
+          message: "Unauthorized chat access",
+        });
+      }
+
+      if (chat.status === "declined") {
+        return respond({
+          success: false,
+          message: "This chat request was declined",
+        });
+      }
+
+      if (
+        chat.status === "pending" &&
+        chat.requestedBy.toString() !== userId
+      ) {
+        return respond({
+          success: false,
+          message: "Accept the chat request before replying",
+        });
+      }
+
+      if (!["pending", "accepted"].includes(chat.status)) {
+        return respond({
+          success: false,
+          message: "Chat is not available",
+        });
+      }
+
+      const receiverId = participantIds.find((id) => id !== userId);
+
+      if (!receiverId) {
+        return respond({
+          success: false,
+          message: "Invalid chat participants",
+        });
+      }
+
+      const finalChatId = chat._id.toString();
+
+      socket.join(finalChatId);
+
+      // ============================================
+      // VALIDATE MEDIA FIELDS
+      // ============================================
+
+      if (mediaUrl || mediaKey) {
+        if (
+          typeof mediaUrl !== "string" ||
+          typeof mediaKey !== "string" ||
+          !mediaUrl ||
+          !mediaKey
+        ) {
+          return respond({
+            success: false,
+            message: "Invalid media attachment",
+          });
+        }
+
+        const validImage = mediaKey.startsWith("media/images/");
+        const validVideo = mediaKey.startsWith("media/videos/");
+
+        if (!validImage && !validVideo) {
+          return respond({
+            success: false,
+            message: "Invalid media key",
+          });
+        }
+
+        const expectedMediaType = validImage ? "image" : "video";
+
+        if (mediaType !== expectedMediaType) {
+          return respond({
+            success: false,
+            message: "Invalid media type",
+          });
+        }
+
+        const expectedUrl = `${process.env.GAMES_STORAGE_PRIVATE_CLOUDFRONT}/${mediaKey}`;
+
+        if (mediaUrl !== expectedUrl) {
+          return respond({
+            success: false,
+            message: "Invalid media URL",
+          });
+        }
+      }
+
+      // ============================================
+      // VALIDATE REPLY
+      // ============================================
+
       let resolvedReplyTo = null;
 
       if (replyTo?.messageId) {
-        // Validate ObjectId before querying MongoDB
         if (!mongoose.isValidObjectId(replyTo.messageId)) {
-          console.warn("Invalid reply message ID:", replyTo.messageId);
-
-          return;
+          return respond({
+            success: false,
+            message: "Invalid reply target",
+          });
         }
 
         const repliedMessage = await Message.findOne({
           _id: replyTo.messageId,
           chatId: finalChatId,
         })
-          .select(
-            "_id senderId text messageType mediaType mediaUrl"
-          )
+          .select("_id senderId text encryption messageType mediaType mediaUrl")
           .lean();
 
-        // The replied message must belong to the same chat.
         if (!repliedMessage) {
-          console.warn(
-            "Reply target not found or does not belong to this chat:",
-            replyTo.messageId
-          );
-
-          return;
+          return respond({
+            success: false,
+            message: "Reply target not found",
+          });
         }
+
+        // The preview is derived server-side from the replied-to message:
+        // decrypted through the shared path (legacy or versioned) and
+        // re-encrypted with the active key and a fresh IV.
+        const replyPreview = buildEncryptedReplyPreview(repliedMessage);
 
         resolvedReplyTo = {
           messageId: repliedMessage._id,
           senderId: repliedMessage.senderId,
-          text: repliedMessage.text || null,
+          text: replyPreview.text,
+          encryption: replyPreview.encryption,
           messageType: repliedMessage.messageType || "text",
           mediaType: repliedMessage.mediaType || null,
           mediaUrl: repliedMessage.mediaUrl || null,
         };
       }
 
-      // ----------------------------------------
-      // Save message
-      // ----------------------------------------
+      // ============================================
+      // SAVE ENCRYPTED MESSAGE
+      // ============================================
+
+      const encrypted = normalizedText
+        ? encryptMessageText(normalizedText)
+        : null;
+
       const message = await Message.create({
         chatId: finalChatId,
-        senderId,
+        senderId: userId,
         receiverId,
-        text,
-        mediaUrl,
-        mediaKey,
-        mediaType,
+        text: encrypted?.text,
+        encryption: encrypted?.encryption,
+        mediaUrl: mediaUrl || undefined,
+        mediaKey: mediaKey || undefined,
+        mediaType: mediaType || null,
         messageType: mediaUrl ? "media" : "text",
         replyTo: resolvedReplyTo,
       });
 
+      // ============================================
+      // NEW CHAT REQUEST NOTIFICATION
+      // ============================================
+
       if (isNewChat) {
-        const sender = await User.findById(senderId)
+        try {
+          await sendEventToQueue({
+            type: "CHAT_REQUEST",
+            actorId: userId,
+            recipientId: receiverId,
+            chatId: finalChatId,
+            createdAt: new Date(),
+          });
+        } catch (err) {
+          console.error("Chat request queue error:", err);
+        }
+
+        const sender = await User.findById(userId)
           .select("_id username avatar")
           .lean();
 
@@ -791,7 +1245,7 @@ io.on("connection", (socket) => {
           io.to(`user-${receiverId}`).emit("new-chat-request", {
             chatId: finalChatId,
             status: chat.status,
-            requestedBy: senderId,
+            requestedBy: userId,
             user: {
               id: sender._id,
               name: sender.username,
@@ -801,35 +1255,36 @@ io.on("connection", (socket) => {
         }
       }
 
-      // ----------------------------------------
-      // Emit message
-      // ----------------------------------------
-      const messageData = {
+      // ============================================
+      // CACHE ENCRYPTED IN REDIS, EMIT DECRYPTED TO CLIENTS
+      // ============================================
+
+      // Same encrypted representation that MongoDB stores, including the
+      // encryption metadata. Redis never holds plaintext.
+      const storedMessage = message.toObject();
+
+      const encryptedMessageData = {
         _id: message._id,
         tempId,
         chatId: finalChatId,
-        senderId,
+        senderId: userId,
         receiverId,
-        text,
-        mediaUrl,
-        mediaKey,
-        mediaType,
-        messageType: mediaUrl ? "media" : "text",
-        replyTo: message.replyTo || null,
+        text: storedMessage.text || "",
+        encryption: storedMessage.encryption || null,
+        mediaUrl: message.mediaUrl || null,
+        mediaKey: message.mediaKey || null,
+        mediaType: message.mediaType || null,
+        messageType: message.messageType,
+        replyTo: storedMessage.replyTo || null,
         createdAt: message.createdAt,
       };
-      const cacheKey = `chat:messages:${finalChatId}`;
 
       try {
+        const cacheKey = `chat:messages:${finalChatId}`;
         const pipeline = redisClient.multi();
 
-        // Add newest message
-        pipeline.rPush(cacheKey, JSON.stringify(messageData));
-
-        // Keep only latest 31 messages
+        pipeline.rPush(cacheKey, JSON.stringify(encryptedMessageData));
         pipeline.lTrim(cacheKey, -31, -1);
-
-        // Refresh cache expiry
         pipeline.expire(cacheKey, 60 * 60 * 6);
 
         await pipeline.exec();
@@ -837,37 +1292,55 @@ io.on("connection", (socket) => {
         console.error("Redis chat cache update failed:", err);
       }
 
-      io.to(finalChatId).emit("receive-message", messageData);
+const outgoingMessage = {
+  ...decryptMessageDoc(encryptedMessageData),
+  tempId: tempId || null,
+};
 
-      // ----------------------------------------
-      // Emit unread badge
-      // ----------------------------------------
-      if (chat?.status !== "declined") {
-        const receiverOnline = await redisClient.sIsMember(
-          "online-users",
-          receiverId
-        );
 
-        if (receiverOnline) {
-          io.to(`user-${receiverId}`).emit("new-unread-message", {
-            senderId,
-            chatId: finalChatId,
-          });
-        }
+io.to(finalChatId).emit("receive-message", outgoingMessage);
+
+      // ============================================
+      // UNREAD NOTIFICATION
+      // ============================================
+
+      const receiverOnline = await redisClient.sIsMember(
+        "online-users",
+        receiverId
+      );
+
+      if (receiverOnline) {
+        io.to(`user-${receiverId}`).emit("new-unread-message", {
+          senderId: userId,
+          chatId: finalChatId,
+        });
       }
+
+      respond({
+        success: true,
+        chatId: finalChatId,
+        messageId: message._id,
+      });
     } catch (err) {
       console.error("send-message error:", err);
+
+      respond({
+        success: false,
+        message: "Failed to send message",
+      });
     }
   });
+
   // Deletion of message
   socket.on("delete-message", async ({ messageId }) => {
     try {
+      if (!mongoose.isValidObjectId(messageId)) return;
       const message = await Message.findById(messageId);
 
       if (!message) return;
 
       // Security: only sender can delete
-      if (message.senderId.toString() !== socket.userId) {
+      if (message.senderId.toString() !== socket.data.userId) {
         console.log("Unauthorized delete attempt");
         return;
       }
@@ -894,23 +1367,21 @@ io.on("connection", (socket) => {
         chatId,
       });
 
-      console.log("Message deleted:", messageId);
     } catch (err) {
       console.error("Delete message error:", err);
     }
   });
+
   // Disconnect
   socket.on("disconnect", async () => {
-    const userId = socket.userId;
+    const userId = socket.data.userId;
     if (!userId) return;
 
     try {
-      // Check if this user has any other sockets connected
       const sockets = await io.in(`user-${userId}`).fetchSockets();
 
       if (sockets.length === 0) {
-        // No more sockets for this user, remove from presence
-        await redisClient.sRem(`online-users`, userId);
+        await redisClient.sRem("online-users", userId);
         io.emit("user-offline", userId);
       }
     } catch (err) {
@@ -926,12 +1397,19 @@ io.on("connection", (socket) => {
 // ============================================
 (async () => {
   try {
-    //  Connect Redis clients (if not already connected)
+    // Validate every message-encryption key before accepting traffic.
+    // A missing/invalid active key aborts startup (caught below).
+    const encryptionSummary = initMessageEncryption();
+    console.log(
+      `✅ Message encryption initialized (active key version ${encryptionSummary.activeKeyVersion}, ` +
+        `key versions loaded: ${encryptionSummary.keyVersions.join(", ")}, ` +
+        `legacy key ${encryptionSummary.legacyKeyConfigured ? "configured" : "NOT configured"})`
+    );
+
     console.log("Ensuring Redis clients are connected...");
 
     if (!redisClient.isOpen) {
       console.log("Connecting main Redis client...");
-      // Your existing redis.js already connects, but this ensures it
     }
 
     if (!redisIoPubClient.isOpen) {
@@ -945,7 +1423,7 @@ io.on("connection", (socket) => {
     }
 
     dns.setServers(["1.1.1.1", "8.8.8.8"]);
-    //  Connect MongoDB
+
     console.log("Connecting to MongoDB...");
     await mongoose.connect(process.env.MONGO_URI, {
       maxPoolSize: 20,
@@ -957,19 +1435,17 @@ io.on("connection", (socket) => {
 
     await initGeoService();
 
-    //  Initialize PubSub for SSE
     await initializeSessionPubSub();
     console.log("✅ Session PubSub initialized");
 
-    //  Start cleanup worker
     startCleanupWorker();
 
-    //  Start HTTP server
     server.listen(PORT, () => {
-      console.log(`[Backend ${process.env.INSTANCE_ID || 'default'}] 🚀 Server running on port ${PORT}`);
+      console.log(
+        `[Backend ${process.env.INSTANCE_ID || "default"}] 🚀 Server running on port ${PORT}`
+      );
     });
 
-    // 5️⃣ Graceful shutdown
     process.on("SIGTERM", async () => {
       console.log("SIGTERM received, shutting down gracefully...");
       server.close();
@@ -978,10 +1454,9 @@ io.on("connection", (socket) => {
         redisClient.quit(),
         redisIoPubClient.quit(),
         redisIoSubClient.quit(),
-      ]).catch(() => { });
+      ]).catch(() => {});
       process.exit(0);
     });
-
   } catch (err) {
     console.error("Startup failed:", err);
     process.exit(1);

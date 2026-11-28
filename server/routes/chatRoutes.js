@@ -9,9 +9,6 @@ router.post("/start", verifyToken, async (req, res) => {
   try {
     const senderId = req.user.id; // from auth middleware
     const { receiverId } = req.body;
-    console.log("Chat debug");
-    console.log("Sender ID:", senderId);
-    console.log("Receiver ID:", receiverId);
     if (senderId === receiverId) {
       return res.status(400).json({ message: "Cannot chat with yourself" });
     }
@@ -20,7 +17,6 @@ router.post("/start", verifyToken, async (req, res) => {
     const chatKey = participants.join("_");
     // Lookup using the indexed string
     const chat = await Chat.findOne({ chatKey }).lean();
-    console.log("chat", chat);
     res.json(chat || null);
   } catch (err) {
     console.error("Chat start error:", err);

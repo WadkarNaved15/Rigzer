@@ -597,21 +597,42 @@ const MessagingComponent = () => {
 
       const otherUserId = msg.senderId === currentUser ? msg.receiverId : msg.senderId;
 
-      setConversations((prev) => {
-        const existingMessages = prev[otherUserId] || [];
+setConversations((prev) => {
+  const existingMessages = prev[otherUserId] || [];
 
-        if (msg.senderId === currentUser && msg.tempId) {
-          return {
-            ...prev,
-            [otherUserId]: existingMessages.map((m) => (m.tempId === msg.tempId ? msg : m)),
-          };
-        }
+  // Replace optimistic message with the persisted server message.
+  if (msg.senderId === currentUser && msg.tempId) {
+    const optimisticIndex = existingMessages.findIndex(
+      (m) => m.tempId === msg.tempId
+    );
 
-        return {
-          ...prev,
-          [otherUserId]: [...existingMessages, msg],
-        };
-      });
+    if (optimisticIndex !== -1) {
+      const updatedMessages = [...existingMessages];
+      updatedMessages[optimisticIndex] = msg;
+
+      return {
+        ...prev,
+        [otherUserId]: updatedMessages,
+      };
+    }
+  }
+
+  // Prevent duplicate messages if the server event is received again.
+  const alreadyExists = existingMessages.some(
+    (m) =>
+      (msg._id && m._id === msg._id) ||
+      (msg.tempId && m.tempId === msg.tempId)
+  );
+
+  if (alreadyExists) {
+    return prev;
+  }
+
+  return {
+    ...prev,
+    [otherUserId]: [...existingMessages, msg],
+  };
+});
     };
 
     socket.on("receive-message", handler);
@@ -841,6 +862,7 @@ const MessagingComponent = () => {
         mediaType: replyingTo.mediaType || null,
       }
       : null;
+
     const newMessage: Message = {
       tempId,
       chatId: currentChatId || null,

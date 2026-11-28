@@ -1,46 +1,118 @@
 import express from "express";
 import Message from "../models/Message.js";
 import Chat from "../models/Chat.js";
+import AllPost from "../models/Allposts.js";
 import verifyToken from "../middlewares/authMiddleware.js";
 import mongoose from "mongoose";
 import redisClient from "../config/redis.js";
+import { encryptMessageText, decryptMessageDoc } from "../utils/messageCrypto.js";
+
 const router = express.Router();
 const CHAT_CACHE_LIMIT = 30;
-// Send a message
+
+// ====================================================
+// HELPER: Verify user is a valid participant in chat
+// ====================================================
+async function verifyChatParticipant(chatId, userId) {
+  if (!mongoose.isValidObjectId(chatId)) return null;
+
+  return Chat.findOne({
+    _id: chatId,
+    participants: userId,
+    status: { $ne: "declined" },
+  })
+    .select("_id participants status requestedBy")
+    .lean();
+}
+
+// ====================================================
+// HELPER: Check if user is allowed to send in chat
+// ====================================================
+function canUserSendInChat(chat, userId) {
+  if (!chat || !["pending", "accepted"].includes(chat.status)) {
+    return { allowed: false, message: "Chat is not available" };
+  }
+
+  if (
+    chat.status === "pending" &&
+    chat.requestedBy?.toString() !== userId.toString()
+  ) {
+    return {
+      allowed: false,
+      message: "Accept the chat request before replying",
+    };
+  }
+
+  return { allowed: true };
+}
+
+// ====================================================
+// POST /api/messages/ — Send a message
+// ====================================================
 router.post("/", verifyToken, async (req, res) => {
   try {
     const senderId = req.user.id;
-    const { chatId, text, receiverId } = req.body;
+    const { chatId, text } = req.body;
+
+    const chat = await verifyChatParticipant(chatId, senderId);
+    if (!chat) {
+      return res.status(403).json({ message: "Unauthorized access to chat" });
+    }
+
+    const permission = canUserSendInChat(chat, senderId);
+    if (!permission.allowed) {
+      return res.status(403).json({ message: permission.message });
+    }
+
+    const receiverId = chat.participants
+      .map((id) => id.toString())
+      .find((id) => id !== senderId.toString());
+
+    if (!receiverId) {
+      return res.status(400).json({ message: "Invalid chat participants" });
+    }
+
+    const normalizedText = typeof text === "string" ? text.trim() : "";
+    if (!normalizedText) {
+      return res.status(400).json({ message: "Message cannot be empty" });
+    }
+
+    const encrypted = encryptMessageText(normalizedText);
 
     const message = await Message.create({
-      chatId,
+      chatId: chat._id,
       senderId,
       receiverId,
-      text,
-      seen: false
+      text: encrypted.text,
+      encryption: encrypted.encryption,
+      seen: false,
     });
 
-    res.json(message);
+    await redisClient.del(`chat:messages:${chat._id}`).catch((err) => {
+      console.error("Redis cache invalidation error:", err);
+    });
+
+    return res.status(201).json(decryptMessageDoc(message.toObject()));
   } catch (err) {
     console.error("Send message error:", err);
-    res.status(500).json({ message: "Failed to send message" });
+    return res.status(500).json({ message: "Failed to send message" });
   }
 });
-// Get unread message counts
+
+// ====================================================
+// GET /api/messages/unread-counts
+// ====================================================
 router.get("/unread-counts", verifyToken, async (req, res) => {
   try {
     const userId = new mongoose.Types.ObjectId(req.user.id);
 
     const unread = await Message.aggregate([
-      // Only unread messages for this receiver
       {
         $match: {
           receiverId: userId,
           seen: false,
         },
       },
-
-      // Group by chat + sender first
       {
         $group: {
           _id: {
@@ -50,8 +122,6 @@ router.get("/unread-counts", verifyToken, async (req, res) => {
           count: { $sum: 1 },
         },
       },
-
-      // Lookup chat only once per chat
       {
         $lookup: {
           from: "chats",
@@ -60,19 +130,14 @@ router.get("/unread-counts", verifyToken, async (req, res) => {
           as: "chat",
         },
       },
-
       {
         $unwind: "$chat",
       },
-
-      // Ignore declined chats
       {
         $match: {
           "chat.status": { $ne: "declined" },
         },
       },
-
-      // Combine counts from different chats with the same sender
       {
         $group: {
           _id: "$_id.senderId",
@@ -83,49 +148,68 @@ router.get("/unread-counts", verifyToken, async (req, res) => {
       },
     ]);
 
-    res.json(unread);
+    return res.json(unread);
   } catch (err) {
     console.error("Unread count error:", err);
-    res.status(500).json({
+    return res.status(500).json({
       message: "Failed to fetch unread counts",
     });
   }
 });
 
-// Mark messages as seen
+// ====================================================
+// PUT /api/messages/seen/:chatId — Mark messages seen
+// ====================================================
 router.put("/seen/:chatId", verifyToken, async (req, res) => {
-  const userId = req.user.id;
-  const { chatId } = req.params;
-
-  const result = await Message.updateMany(
-    {
-      chatId,
-      senderId: { $ne: userId },
-      seen: false,
-    },
-    {
-      $set: {
-        seen: true,
-        seenAt: new Date(),
-      },
-    }
-  );
-
-  return res.json({
-    success: true,
-    modifiedCount: result.modifiedCount,
-  });
-
-  res.json({ success: true });
-});
-
-// Get all messages for a chat
-router.get("/:chatId", async (req, res) => {
   try {
+    const userId = req.user.id;
     const { chatId } = req.params;
 
+    const chat = await verifyChatParticipant(chatId, userId);
+    if (!chat) {
+      return res.status(403).json({ message: "Unauthorized access to chat" });
+    }
+
+    const result = await Message.updateMany(
+      {
+        chatId,
+        senderId: { $ne: userId },
+        seen: false,
+      },
+      {
+        $set: {
+          seen: true,
+          seenAt: new Date(),
+        },
+      }
+    );
+
+    return res.json({
+      success: true,
+      modifiedCount: result.modifiedCount,
+    });
+  } catch (err) {
+    console.error("Mark seen error:", err);
+    return res.status(500).json({ message: "Failed to mark messages as seen" });
+  }
+});
+
+// ====================================================
+// GET /api/messages/:chatId — Paginated chat history
+// ====================================================
+router.get("/:chatId", verifyToken, async (req, res) => {
+  try {
+    const { chatId } = req.params;
+    const userId = req.user.id;
+
+    // Security: verify user is a participant before touching Redis or MongoDB
+    const chat = await verifyChatParticipant(chatId, userId);
+    if (!chat) {
+      return res.status(403).json({ message: "Unauthorized access to chat" });
+    }
+
     const limit = Math.min(
-      parseInt(req.query.limit, 10) || CHAT_CACHE_LIMIT,
+      Math.max(parseInt(req.query.limit, 10) || CHAT_CACHE_LIMIT, 1),
       50
     );
 
@@ -133,76 +217,68 @@ router.get("/:chatId", async (req, res) => {
     const cacheKey = `chat:messages:${chatId}`;
 
     // ====================================================
-    // FIRST PAGE -> Try Redis Cache
+    // FIRST PAGE -> Try Redis Cache (stored encrypted)
     // ====================================================
     if (!before && limit === CHAT_CACHE_LIMIT) {
-      console.log("Cache hit for chat:", chatId);
-      // Read one extra message exactly like Mongo does
-      // Read the newest cache window instead of the oldest
       const totalMessages = await redisClient.lLen(cacheKey);
 
-      const start = Math.max(
-        0,
-        totalMessages - (CHAT_CACHE_LIMIT + 1)
-      );
+      if (totalMessages > 0) {
+        const start = Math.max(0, totalMessages - (CHAT_CACHE_LIMIT + 1));
+        const end = totalMessages - 1;
 
-      const end = totalMessages - 1;
+        const cached = await redisClient.lRange(cacheKey, start, end);
 
-      const cached = await redisClient.lRange(
-        cacheKey,
-        start,
-        end
-      );
+        if (cached.length > 0) {
+          const hasMore = cached.length > CHAT_CACHE_LIMIT;
 
-      if (cached.length > 0) {
-        const hasMore = cached.length > CHAT_CACHE_LIMIT;
+          if (hasMore) {
+            cached.shift();
+          }
 
-        if (hasMore) {
-          cached.shift();
+          const messages = cached.map((msg) =>
+            decryptMessageDoc(JSON.parse(msg))
+          );
+
+          const oldest = messages[0];
+          const nextCursor = oldest
+            ? Buffer.from(
+                JSON.stringify({
+                  createdAt: oldest.createdAt,
+                  _id: oldest._id,
+                })
+              ).toString("base64")
+            : null;
+
+          return res.json({
+            messages,
+            hasMore,
+            nextCursor,
+          });
         }
-
-        const messages = cached
-          .map((msg) => JSON.parse(msg))
-
-        const oldest = messages[0];
-
-        const nextCursor = oldest
-          ? Buffer.from(
-            JSON.stringify({
-              createdAt: oldest.createdAt,
-              _id: oldest._id,
-            })
-          ).toString("base64")
-          : null;
-
-        return res.json({
-          messages,
-          hasMore,
-          nextCursor,
-        });
       }
     }
 
     // ====================================================
     // MongoDB Query
     // ====================================================
-
     const query = { chatId };
 
     if (before) {
       let cursor;
 
       try {
-        cursor = JSON.parse(
-          Buffer.from(before, "base64").toString("utf8")
-        );
+        cursor = JSON.parse(Buffer.from(before, "base64").toString("utf8"));
       } catch {
-        return res.status(400).json({
-          message: "Invalid cursor",
-        });
+        return res.status(400).json({ message: "Invalid cursor" });
       }
 
       const cursorDate = new Date(cursor.createdAt);
+      if (
+        Number.isNaN(cursorDate.getTime()) ||
+        !mongoose.isValidObjectId(cursor._id)
+      ) {
+        return res.status(400).json({ message: "Invalid cursor values" });
+      }
 
       query.$or = [
         {
@@ -210,14 +286,14 @@ router.get("/:chatId", async (req, res) => {
         },
         {
           createdAt: cursorDate,
-          _id: { $lt: cursor._id },
+          _id: { $lt: new mongoose.Types.ObjectId(cursor._id) },
         },
       ];
     }
 
     const messages = await Message.find(query)
       .select(
-        "senderId receiverId text mediaUrl mediaKey mediaType messageType sharedPostId replyTo seen createdAt"
+        "senderId receiverId text encryption mediaUrl mediaKey mediaType messageType sharedPostId replyTo seen createdAt"
       )
       .sort({
         createdAt: -1,
@@ -226,11 +302,10 @@ router.get("/:chatId", async (req, res) => {
       .limit(limit + 1)
       .lean();
 
-    // Keep all fetched documents for Redis
+    // Keep encrypted documents for Redis cache
     const cacheMessages = [...messages];
 
     const hasMore = messages.length > limit;
-
     if (hasMore) {
       messages.pop();
     }
@@ -238,65 +313,95 @@ router.get("/:chatId", async (req, res) => {
     messages.reverse();
 
     const oldest = messages[0];
-
     const nextCursor = oldest
       ? Buffer.from(
-        JSON.stringify({
-          createdAt: oldest.createdAt,
-          _id: oldest._id,
-        })
-      ).toString("base64")
+          JSON.stringify({
+            createdAt: oldest.createdAt,
+            _id: oldest._id,
+          })
+        ).toString("base64")
       : null;
 
     // ====================================================
-    // Refresh Redis Cache (ONLY first page)
+    // Refresh Redis Cache (ONLY first page, stored encrypted)
     // ====================================================
-
-    if (!before && limit === CHAT_CACHE_LIMIT) {
+    if (!before && limit === CHAT_CACHE_LIMIT && cacheMessages.length > 0) {
       const pipeline = redisClient.multi();
       pipeline.del(cacheKey);
 
-      // Store newest -> oldest
       for (const message of cacheMessages.reverse()) {
-        pipeline.rPush(
-          cacheKey,
-          JSON.stringify(message)
-        );
+        pipeline.rPush(cacheKey, JSON.stringify(message));
       }
       pipeline.expire(cacheKey, 60 * 60 * 6);
 
       await pipeline.exec();
     }
 
-    res.json({
-      messages,
+    return res.json({
+      messages: messages.map(decryptMessageDoc),
       hasMore,
       nextCursor,
     });
   } catch (err) {
     console.error("Fetch messages error:", err);
-    res.status(500).json({
+    return res.status(500).json({
       message: "Failed to fetch messages",
     });
   }
 });
-// Share a post in a chat
-router.post("/share-post", async (req, res) => {
+
+// ====================================================
+// POST /api/messages/share-post — Share a post in chat
+// ====================================================
+router.post("/share-post", verifyToken, async (req, res) => {
   try {
-    const { chatId, senderId, postId } = req.body;
+    const senderId = req.user.id;
+    const { chatId, postId } = req.body;
+
+    if (!mongoose.isValidObjectId(postId)) {
+      return res.status(400).json({ message: "Invalid post ID" });
+    }
+
+    const chat = await verifyChatParticipant(chatId, senderId);
+    if (!chat) {
+      return res.status(403).json({ message: "Unauthorized access to chat" });
+    }
+
+    const permission = canUserSendInChat(chat, senderId);
+    if (!permission.allowed) {
+      return res.status(403).json({ message: permission.message });
+    }
+
+    const post = await AllPost.findById(postId).select("_id").lean();
+    if (!post) {
+      return res.status(404).json({ message: "Post not found" });
+    }
+
+    const receiverId = chat.participants
+      .map((id) => id.toString())
+      .find((id) => id !== senderId.toString());
+
+    if (!receiverId) {
+      return res.status(400).json({ message: "Invalid chat participants" });
+    }
 
     const message = await Message.create({
-      chatId,
+      chatId: chat._id,
       senderId,
+      receiverId,
       messageType: "post",
-      sharedPostId: postId
+      sharedPostId: post._id,
     });
 
-    res.status(201).json(message);
+    await redisClient.del(`chat:messages:${chat._id}`).catch((err) => {
+      console.error("Redis cache invalidation error:", err);
+    });
+
+    return res.status(201).json(message);
   } catch (err) {
-    res.status(500).json({ error: "Failed to share post" });
+    console.error("Share post error:", err);
+    return res.status(500).json({ error: "Failed to share post" });
   }
 });
-
 
 export default router;
