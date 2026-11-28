@@ -21,7 +21,12 @@ import { sessionStreams } from "./services/sessionStream.js";
 import { initializeSessionPubSub } from "./services/sessionPubSub.js";
 import { initGeoService } from "./services/geoService.js";
 import { sendEventToQueue } from "./utils/sendEventToQueue.js";
-import { encryptText, decryptMessageDoc } from "./utils/messageCrypto.js";
+import {
+  encryptMessageText,
+  buildEncryptedReplyPreview,
+  decryptMessageDoc,
+} from "./utils/messageCrypto.js";
+import { initMessageEncryption } from "./utils/messageKeyManager.js";
 import cacheService from "./services/cacheService.js";
 import fs from "fs";
 import path from "path";
@@ -1168,7 +1173,7 @@ io.on("connection", (socket) => {
           _id: replyTo.messageId,
           chatId: finalChatId,
         })
-          .select("_id senderId text messageType mediaType mediaUrl")
+          .select("_id senderId text encryption messageType mediaType mediaUrl")
           .lean();
 
         if (!repliedMessage) {
@@ -1178,12 +1183,16 @@ io.on("connection", (socket) => {
           });
         }
 
-        // encryptText is idempotent: already-encrypted text stays encrypted,
-        // and legacy plaintext replies get encrypted at rest too.
+        // The preview is derived server-side from the replied-to message:
+        // decrypted through the shared path (legacy or versioned) and
+        // re-encrypted with the active key and a fresh IV.
+        const replyPreview = buildEncryptedReplyPreview(repliedMessage);
+
         resolvedReplyTo = {
           messageId: repliedMessage._id,
           senderId: repliedMessage.senderId,
-          text: repliedMessage.text ? encryptText(repliedMessage.text) : null,
+          text: replyPreview.text,
+          encryption: replyPreview.encryption,
           messageType: repliedMessage.messageType || "text",
           mediaType: repliedMessage.mediaType || null,
           mediaUrl: repliedMessage.mediaUrl || null,
@@ -1194,16 +1203,16 @@ io.on("connection", (socket) => {
       // SAVE ENCRYPTED MESSAGE
       // ============================================
 
-      const encryptedText = normalizedText
-        ? encryptText(normalizedText)
-        : undefined;
-
+      const encrypted = normalizedText
+        ? encryptMessageText(normalizedText)
+        : null;
 
       const message = await Message.create({
         chatId: finalChatId,
         senderId: userId,
         receiverId,
-        text: encryptedText,
+        text: encrypted?.text,
+        encryption: encrypted?.encryption,
         mediaUrl: mediaUrl || undefined,
         mediaKey: mediaKey || undefined,
         mediaType: mediaType || null,
@@ -1250,18 +1259,23 @@ io.on("connection", (socket) => {
       // CACHE ENCRYPTED IN REDIS, EMIT DECRYPTED TO CLIENTS
       // ============================================
 
+      // Same encrypted representation that MongoDB stores, including the
+      // encryption metadata. Redis never holds plaintext.
+      const storedMessage = message.toObject();
+
       const encryptedMessageData = {
         _id: message._id,
         tempId,
         chatId: finalChatId,
         senderId: userId,
         receiverId,
-        text: message.text || "",
+        text: storedMessage.text || "",
+        encryption: storedMessage.encryption || null,
         mediaUrl: message.mediaUrl || null,
         mediaKey: message.mediaKey || null,
         mediaType: message.mediaType || null,
         messageType: message.messageType,
-        replyTo: message.replyTo || null,
+        replyTo: storedMessage.replyTo || null,
         createdAt: message.createdAt,
       };
 
@@ -1383,6 +1397,15 @@ io.to(finalChatId).emit("receive-message", outgoingMessage);
 // ============================================
 (async () => {
   try {
+    // Validate every message-encryption key before accepting traffic.
+    // A missing/invalid active key aborts startup (caught below).
+    const encryptionSummary = initMessageEncryption();
+    console.log(
+      `✅ Message encryption initialized (active key version ${encryptionSummary.activeKeyVersion}, ` +
+        `key versions loaded: ${encryptionSummary.keyVersions.join(", ")}, ` +
+        `legacy key ${encryptionSummary.legacyKeyConfigured ? "configured" : "NOT configured"})`
+    );
+
     console.log("Ensuring Redis clients are connected...");
 
     if (!redisClient.isOpen) {

@@ -5,7 +5,7 @@ import AllPost from "../models/Allposts.js";
 import verifyToken from "../middlewares/authMiddleware.js";
 import mongoose from "mongoose";
 import redisClient from "../config/redis.js";
-import { encryptText, decryptMessageDoc } from "../utils/messageCrypto.js";
+import { encryptMessageText, decryptMessageDoc } from "../utils/messageCrypto.js";
 
 const router = express.Router();
 const CHAT_CACHE_LIMIT = 30;
@@ -77,11 +77,14 @@ router.post("/", verifyToken, async (req, res) => {
       return res.status(400).json({ message: "Message cannot be empty" });
     }
 
+    const encrypted = encryptMessageText(normalizedText);
+
     const message = await Message.create({
       chatId: chat._id,
       senderId,
       receiverId,
-      text: encryptText(normalizedText),
+      text: encrypted.text,
+      encryption: encrypted.encryption,
       seen: false,
     });
 
@@ -290,7 +293,7 @@ router.get("/:chatId", verifyToken, async (req, res) => {
 
     const messages = await Message.find(query)
       .select(
-        "senderId receiverId text mediaUrl mediaKey mediaType messageType sharedPostId replyTo seen createdAt"
+        "senderId receiverId text encryption mediaUrl mediaKey mediaType messageType sharedPostId replyTo seen createdAt"
       )
       .sort({
         createdAt: -1,

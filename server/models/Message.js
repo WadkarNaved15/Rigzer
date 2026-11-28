@@ -1,5 +1,47 @@
 import mongoose from "mongoose";
 
+// Explicit encryption metadata. A record is encrypted if and only if this
+// sub-document exists; `text` is never inspected to decide that.
+//
+//   algorithm  - cipher used ("AES-256-GCM")
+//   keyVersion - exact key (MESSAGE_ENCRYPTION_KEY_V<n>) used to encrypt
+//   version    - encryption envelope format version
+//   iv         - base64, 12 random bytes, unique per encryption
+//   authTag    - base64, 16-byte GCM authentication tag
+//
+// Legacy messages have no `encryption` field. `default: undefined` keeps it
+// absent (instead of an empty object) on legacy documents.
+const encryptionSchema = new mongoose.Schema(
+  {
+    algorithm: {
+      type: String,
+      enum: ["AES-256-GCM"],
+      required: true,
+    },
+    keyVersion: {
+      type: Number,
+      required: true,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: "keyVersion must be an integer",
+      },
+    },
+    version: {
+      type: Number,
+      required: true,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: "version must be an integer",
+      },
+    },
+    iv: { type: String, required: true },
+    authTag: { type: String, required: true },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     chatId: {
@@ -20,8 +62,12 @@ const messageSchema = new mongoose.Schema(
       required: true,
     },
 
-    // normal text
+    // normal text: ciphertext (base64) when `encryption` is present,
+    // otherwise legacy plaintext / legacy `enc:v1:` string
     text: { type: String, default: "" },
+
+    // encryption metadata for `text` (absent on legacy and empty-text messages)
+    encryption: { type: encryptionSchema, default: undefined },
 
     // media
     mediaUrl: { type: String, default: null },
@@ -57,11 +103,16 @@ const messageSchema = new mongoose.Schema(
         default: null,
       },
 
+      // reply preview: ciphertext when `replyTo.encryption` is present,
+      // otherwise legacy plaintext / legacy `enc:v1:` string
       text: {
         type: String,
         default: null,
         maxlength: 5000,
       },
+
+      // encryption metadata for `replyTo.text`
+      encryption: { type: encryptionSchema, default: undefined },
 
       messageType: {
         type: String,
