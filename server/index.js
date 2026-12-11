@@ -72,6 +72,7 @@ import devlogsRoutes from "./routes/devlogs.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import likesRoutes from "./routes/likes.js";
 import userRoutes from "./routes/userRoutes.js";
+import voiceCallRoutes from "./routes/voiceCallRoutes.js";
 import metadataRoutes from "./routes/metadata.js";
 import gameFetch from "./routes/gameFetch.js";
 import recommendationRoutes from "./routes/recommendation.js";
@@ -387,6 +388,7 @@ app.use("/api/devlogs", devlogsRoutes);
 app.use("/api/follow", followRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/chat-requests", chatRequestRoutes);
+app.use("/api/voice-calls", voiceCallRoutes);
 app.use("/api/articles", ArticleRoutes);
 app.use("/api/allposts", allPostRoutes);
 app.use("/api/messages", messageRoutes);
@@ -499,6 +501,8 @@ const io = new Server(server, {
     credentials: true,
   },
 });
+
+app.set("io", io);
 
 // ============================================
 // SOCKET.IO AUTHENTICATION

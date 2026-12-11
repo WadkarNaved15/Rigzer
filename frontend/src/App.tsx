@@ -16,6 +16,8 @@ import { SocketProvider } from "./context/SocketContext";
 import { UIProvider } from "./context/UIContext";
 import { useUser } from "./context/user";
 import { SearchProvider } from "./components/Home/SearchContext";
+import VoiceCallOverlay from "./components/Voice/VoiceCallOverlay";
+import { VoiceCallProvider } from "./context/VoiceCallContext";
 import { RouterProvider } from "react-router-dom";
 import { router } from "./router";
 
@@ -27,7 +29,7 @@ const queryClient = new QueryClient();
 function App() {
   const { user } = useUser();
 
-    // Block phones and tablets
+  // Block phones and tablets
   if (isMobileOrTablet()) {
     return <ComingSoon />;
   }
@@ -36,32 +38,35 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <UIProvider>
         <SocketProvider userId={user?._id}>
-          <AccountSwitcherProvider>
-          <PostProvider>
-            <FollowProvider>
-              <ChatProvider>
-                <AuthGateProvider>
-                  <UsersProvider>
-                    <NotificationProvider>
-                      <SearchProvider>
-                          <GoogleOAuthProvider clientId="970893892840-8ecshtmle4kip6ps0bl7vbkg3nogl5od.apps.googleusercontent.com">
-                            <FeedProvider>
-                              <FeedbackProvider>
-                                <>
-                                  <ToastContainer />
-                                  <RouterProvider router={router} />
-                                </>
-                              </FeedbackProvider>
-                            </FeedProvider>
-                          </GoogleOAuthProvider>
-                      </SearchProvider>
-                    </NotificationProvider>
-                  </UsersProvider>
-                </AuthGateProvider>
-              </ChatProvider>
-            </FollowProvider>
-          </PostProvider>
-          </AccountSwitcherProvider>
+          <VoiceCallProvider>
+            <AccountSwitcherProvider>
+              <PostProvider>
+                <FollowProvider>
+                  <ChatProvider>
+                    <AuthGateProvider>
+                      <UsersProvider>
+                        <NotificationProvider>
+                          <SearchProvider>
+                            <GoogleOAuthProvider clientId="970893892840-8ecshtmle4kip6ps0bl7vbkg3nogl5od.apps.googleusercontent.com">
+                              <FeedProvider>
+                                <FeedbackProvider>
+                                  <>
+                                    <ToastContainer />
+                                    <RouterProvider router={router} />
+                                    <VoiceCallOverlay />
+                                  </>
+                                </FeedbackProvider>
+                              </FeedProvider>
+                            </GoogleOAuthProvider>
+                          </SearchProvider>
+                        </NotificationProvider>
+                      </UsersProvider>
+                    </AuthGateProvider>
+                  </ChatProvider>
+                </FollowProvider>
+              </PostProvider>
+            </AccountSwitcherProvider>
+          </VoiceCallProvider>
         </SocketProvider>
       </UIProvider>
     </QueryClientProvider>

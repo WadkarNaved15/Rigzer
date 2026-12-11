@@ -13,7 +13,8 @@ import UsersListPanel from "../Message/UsersListPanel";
 import ChatMessageList from "../Message/ChatMessageList";
 import ChatInput from "../Message/ChatInput";
 import { Message, ChatId, MediaViewerState } from "../Message/types";
-import { MessageCircle } from "lucide-react";
+import { MessageCircle, Phone } from "lucide-react";
+import { useVoiceCall } from "../../context/VoiceCallContext";
 
 type UploadAsset = {
   file: File;
@@ -50,6 +51,7 @@ const MessagingComponent = () => {
   const currentUser = user?._id;
   const { targetUser } = useChat();
   const socket = useSocket();
+  const { call, startCall } = useVoiceCall();
   const [isRendered, setIsRendered] = useState(false); // NEW: Controls actual DOM presence 
   const [isVisible, setIsVisible] = useState(false);
   const chatRequestIdRef = useRef(0);
@@ -597,42 +599,42 @@ const MessagingComponent = () => {
 
       const otherUserId = msg.senderId === currentUser ? msg.receiverId : msg.senderId;
 
-setConversations((prev) => {
-  const existingMessages = prev[otherUserId] || [];
+      setConversations((prev) => {
+        const existingMessages = prev[otherUserId] || [];
 
-  // Replace optimistic message with the persisted server message.
-  if (msg.senderId === currentUser && msg.tempId) {
-    const optimisticIndex = existingMessages.findIndex(
-      (m) => m.tempId === msg.tempId
-    );
+        // Replace optimistic message with the persisted server message.
+        if (msg.senderId === currentUser && msg.tempId) {
+          const optimisticIndex = existingMessages.findIndex(
+            (m) => m.tempId === msg.tempId
+          );
 
-    if (optimisticIndex !== -1) {
-      const updatedMessages = [...existingMessages];
-      updatedMessages[optimisticIndex] = msg;
+          if (optimisticIndex !== -1) {
+            const updatedMessages = [...existingMessages];
+            updatedMessages[optimisticIndex] = msg;
 
-      return {
-        ...prev,
-        [otherUserId]: updatedMessages,
-      };
-    }
-  }
+            return {
+              ...prev,
+              [otherUserId]: updatedMessages,
+            };
+          }
+        }
 
-  // Prevent duplicate messages if the server event is received again.
-  const alreadyExists = existingMessages.some(
-    (m) =>
-      (msg._id && m._id === msg._id) ||
-      (msg.tempId && m.tempId === msg.tempId)
-  );
+        // Prevent duplicate messages if the server event is received again.
+        const alreadyExists = existingMessages.some(
+          (m) =>
+            (msg._id && m._id === msg._id) ||
+            (msg.tempId && m.tempId === msg.tempId)
+        );
 
-  if (alreadyExists) {
-    return prev;
-  }
+        if (alreadyExists) {
+          return prev;
+        }
 
-  return {
-    ...prev,
-    [otherUserId]: [...existingMessages, msg],
-  };
-});
+        return {
+          ...prev,
+          [otherUserId]: [...existingMessages, msg],
+        };
+      });
     };
 
     socket.on("receive-message", handler);
@@ -843,6 +845,32 @@ setConversations((prev) => {
       toast.error("Failed to update request");
     } finally {
       setStatusLoading(null);
+    }
+  };
+
+  const handleStartVoiceCall = async () => {
+    if (!currentChatId || !activeChat || !activeUser) {
+      return;
+    }
+
+    if (activeChatStatus !== "accepted") {
+      toast.error("Voice calls are only available for accepted chats.");
+      return;
+    }
+
+    if (call) {
+      toast.info("You already have an active or ongoing voice call.");
+      return;
+    }
+
+    try {
+      await startCall(
+        currentChatId,
+        activeChat,
+        activeUser.name
+      );
+    } catch (error: any) {
+      toast.error(error.message || "Unable to start voice call.");
     }
   };
 
@@ -1066,6 +1094,21 @@ setConversations((prev) => {
                   )}
 
                   <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden">
+                    {activeChatStatus === "accepted" && currentChatId && (
+                      <div className="flex items-center justify-end px-3 py-2 border-b border-white/10">
+                        <button
+                          type="button"
+                          onClick={handleStartVoiceCall}
+                          disabled={Boolean(call)}
+                          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#3D7A6E] hover:bg-[#32675D] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors"
+                          title={call ? "You are already handling a call" : "Start voice call"}
+                        >
+                          <Phone size={16} />
+                          <span>Voice Call</span>
+                        </button>
+                      </div>
+                    )}
+
                     <ChatMessageList
                       isMaximized={isMaximized}
                       messages={conversations[activeChat] || []}

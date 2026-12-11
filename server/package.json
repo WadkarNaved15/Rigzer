@@ -53,6 +53,7 @@
     "http-proxy": "^1.18.1",
     "ioredis": "^5.8.1",
     "jsonwebtoken": "^9.0.2",
+    "livekit-server-sdk": "^2.20.1",
     "maxmind": "^5.0.6",
     "meilisearch": "^0.53.0",
     "metascraper": "^5.49.5",
