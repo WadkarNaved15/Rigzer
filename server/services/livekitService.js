@@ -73,8 +73,9 @@ export const deleteLiveKitRoom = async (roomName) => {
     }
 };
 
+
 /**
- * Explicitly creates a room for an accepted voice call.
+ * Explicitly creates a room for a voice call.
  */
 export const createLiveKitRoom = async (roomName) => {
     if (!roomName) {
@@ -83,7 +84,8 @@ export const createLiveKitRoom = async (roomName) => {
 
     return await roomService.createRoom({
         name: roomName,
-        emptyTimeout: 60,
+        emptyTimeout: 120,
         maxParticipants: 2,
     });
 };
+

@@ -29,13 +29,20 @@ const VoiceCallOverlay = () => {
       return;
     }
 
-
     const interval = setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
 
     return () => clearInterval(interval);
   }, [call?.status, call?.direction]);
+
+  useEffect(() => {
+    console.log(
+      "[VoiceCallOverlay] State changed:",
+      call?.status ?? "hidden",
+      performance.now()
+    );
+  }, [call?.status, call?.callId]);
 
   if (!call && !error) return null;
 
@@ -108,15 +115,14 @@ const VoiceCallOverlay = () => {
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-white/[0.02]">
           <div className="flex items-center gap-2 text-xs font-medium text-white/75">
             <span
-              className={`h-2 w-2 rounded-full ${
-                isActive
+              className={`h-2 w-2 rounded-full ${isActive
                   ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
                   : isConnecting
                     ? "bg-amber-400 animate-pulse"
                     : isIncoming
                       ? "bg-sky-400 animate-pulse"
                       : "bg-amber-400 animate-pulse"
-              }`}
+                }`}
             />
             <span>{statusText}</span>
           </div>
@@ -133,22 +139,20 @@ const VoiceCallOverlay = () => {
           <div className="relative mb-5">
             {!isActive && (
               <span
-                className={`absolute -inset-2 rounded-full animate-ping opacity-20 ${
-                  isIncoming && !isConnecting ? "bg-sky-400" : "bg-[#3D7A6E]"
-                }`}
+                className={`absolute -inset-2 rounded-full animate-ping opacity-20 ${isIncoming && !isConnecting ? "bg-sky-400" : "bg-[#3D7A6E]"
+                  }`}
               />
             )}
             <div className="relative flex h-24 w-24 items-center justify-center rounded-full bg-[#3D7A6E] text-3xl font-semibold text-white ring-4 ring-white/10 shadow-lg">
               {(call.remoteName || "U").charAt(0).toUpperCase()}
             </div>
             <span
-              className={`absolute bottom-0.5 right-0.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#141b2e] ${
-                isActive
+              className={`absolute bottom-0.5 right-0.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#141b2e] ${isActive
                   ? "bg-emerald-500 text-white"
                   : isIncoming && !isConnecting
                     ? "bg-sky-500 text-white"
                     : "bg-white/15 text-white/85"
-              }`}
+                }`}
             >
               {isIncoming && !isConnecting && !isActive ? (
                 <PhoneIncoming size={14} />
@@ -165,9 +169,8 @@ const VoiceCallOverlay = () => {
           </h3>
 
           <p
-            className={`mt-1.5 text-sm leading-relaxed ${
-              error ? "text-red-300" : "text-white/65"
-            }`}
+            className={`mt-1.5 text-sm leading-relaxed ${error ? "text-red-300" : "text-white/65"
+              }`}
           >
             {descriptionText}
           </p>
@@ -248,11 +251,10 @@ const VoiceCallOverlay = () => {
                   type="button"
                   onClick={() => void handleAction(toggleMute)}
                   aria-label={isMuted ? "Unmute microphone" : "Mute microphone"}
-                  className={`flex h-14 w-14 items-center justify-center rounded-full active:scale-95 transition-all cursor-pointer ${
-                    isMuted
+                  className={`flex h-14 w-14 items-center justify-center rounded-full active:scale-95 transition-all cursor-pointer ${isMuted
                       ? "bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30"
                       : "bg-white/10 text-white border border-white/15 hover:bg-white/15"
-                  }`}
+                    }`}
                 >
                   {isMuted ? <MicOff size={22} /> : <Mic size={22} />}
                 </button>
