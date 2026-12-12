@@ -285,23 +285,23 @@ const isProduction = process.env.NODE_ENV === "production";
 
 const corsWhitelist = isProduction
   ? [
-      "https://www.rigzer.com",
-      "https://rigzer.com",
-      "https://stream.rigzer.com",
-      /^https:\/\/.*\.stream\.rigzer\.com$/,
-      process.env.FRONTEND_URL,
-    ].filter(Boolean)
+    "https://www.rigzer.com",
+    "https://rigzer.com",
+    "https://stream.rigzer.com",
+    /^https:\/\/.*\.stream\.rigzer\.com$/,
+    process.env.FRONTEND_URL,
+  ].filter(Boolean)
   : [
-      "http://localhost:5173",
-      "https://localhost:5173",
+    "http://localhost:5173",
+    "https://localhost:5173",
 
-      // Your development frontend
-      process.env.FRONTEND_URL,
+    // Your development frontend
+    process.env.FRONTEND_URL,
 
-      // Dev stream domain
-      "https://dev-stream.rigzer.com",
-      /^https:\/\/.*\.dev-stream\.rigzer\.com$/,
-    ].filter(Boolean);
+    // Dev stream domain
+    "https://dev-stream.rigzer.com",
+    /^https:\/\/.*\.dev-stream\.rigzer\.com$/,
+  ].filter(Boolean);
 
 function isAllowedOrigin(origin) {
   if (!origin) return false;
@@ -606,7 +606,7 @@ io.on("connection", (socket) => {
   const userId = socket.data.userId;
 
   socket.join(`user-${userId}`);
-
+  
   const registerPresence = async () => {
     try {
       await redisClient.sAdd("online-users", userId);
@@ -1296,13 +1296,13 @@ io.on("connection", (socket) => {
         console.error("Redis chat cache update failed:", err);
       }
 
-const outgoingMessage = {
-  ...decryptMessageDoc(encryptedMessageData),
-  tempId: tempId || null,
-};
+      const outgoingMessage = {
+        ...decryptMessageDoc(encryptedMessageData),
+        tempId: tempId || null,
+      };
 
 
-io.to(finalChatId).emit("receive-message", outgoingMessage);
+      io.to(finalChatId).emit("receive-message", outgoingMessage);
 
       // ============================================
       // UNREAD NOTIFICATION
@@ -1406,8 +1406,8 @@ io.to(finalChatId).emit("receive-message", outgoingMessage);
     const encryptionSummary = initMessageEncryption();
     console.log(
       `✅ Message encryption initialized (active key version ${encryptionSummary.activeKeyVersion}, ` +
-        `key versions loaded: ${encryptionSummary.keyVersions.join(", ")}, ` +
-        `legacy key ${encryptionSummary.legacyKeyConfigured ? "configured" : "NOT configured"})`
+      `key versions loaded: ${encryptionSummary.keyVersions.join(", ")}, ` +
+      `legacy key ${encryptionSummary.legacyKeyConfigured ? "configured" : "NOT configured"})`
     );
 
     console.log("Ensuring Redis clients are connected...");
@@ -1458,7 +1458,7 @@ io.to(finalChatId).emit("receive-message", outgoingMessage);
         redisClient.quit(),
         redisIoPubClient.quit(),
         redisIoSubClient.quit(),
-      ]).catch(() => {});
+      ]).catch(() => { });
       process.exit(0);
     });
   } catch (err) {

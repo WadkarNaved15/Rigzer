@@ -13,6 +13,7 @@ import {
     acceptVoiceCall,
     terminateVoiceCall
 } from "../services/voiceCallService.js";
+import { validateVoiceCallPublicKey } from "../utils/voiceCallKeys.js";
 
 /**
  * Starts a voice call for an accepted chat.
@@ -21,7 +22,7 @@ import {
  */
 export const startVoiceCall = async (req, res) => {
     try {
-        const { chatId } = req.body;
+        const { chatId, callerPublicKey } = req.body;
         const callerId = String(req.user.id);
 
         if (!chatId || !mongoose.isValidObjectId(chatId)) {
@@ -31,9 +32,19 @@ export const startVoiceCall = async (req, res) => {
             });
         }
 
-        // Find the chat and verify that it is accepted.
+        const validatedCallerPublicKey =
+            validateVoiceCallPublicKey(callerPublicKey);
+
+        if (!validatedCallerPublicKey) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid caller public key is required.",
+            });
+        }
+
         const chat = await Chat.findById(chatId)
-            .select("participants status");
+            .select("participants status")
+            .lean();
 
         if (!chat) {
             return res.status(404).json({
@@ -49,11 +60,8 @@ export const startVoiceCall = async (req, res) => {
             });
         }
 
-        const participants = chat.participants.map((id) =>
-            String(id)
-        );
+        const participants = chat.participants.map(String);
 
-        // Verify that the authenticated caller belongs to this chat.
         if (!participants.includes(callerId)) {
             return res.status(403).json({
                 success: false,
@@ -79,7 +87,6 @@ export const startVoiceCall = async (req, res) => {
             });
         }
 
-        // Generate call and LiveKit room IDs on the server.
         const callId = randomUUID();
         const roomName = `rigzer-voice-${callId}`;
 
@@ -89,12 +96,27 @@ export const startVoiceCall = async (req, res) => {
             calleeId,
             chatId: String(chat._id),
             roomName,
+            callerPublicKey: validatedCallerPublicKey,
         });
 
         if (!call) {
             return res.status(409).json({
                 success: false,
                 message: "You or the recipient is already in another call.",
+            });
+        }
+
+        // Create the LiveKit room while the call is ringing.
+        try {
+            await createLiveKitRoom(roomName);
+        } catch (roomError) {
+            console.error("Failed to create LiveKit room:", roomError);
+
+            await terminateVoiceCall(callId, callerId, "cancel");
+
+            return res.status(503).json({
+                success: false,
+                message: "Unable to prepare the voice call. Please try again.",
             });
         }
 
@@ -110,15 +132,20 @@ export const startVoiceCall = async (req, res) => {
                 chatId: call.chatId,
                 callerId: call.callerId,
                 callerName: req.user.displayName || req.user.username,
+                callerPublicKey: call.callerPublicKey,
             });
 
         } catch (socketError) {
-            // Release the reservation if notification delivery fails.
             await terminateVoiceCall(call.callId, callerId, "cancel");
+
+            try {
+                await deleteLiveKitRoom(roomName);
+            } catch (cleanupError) {
+                console.error("Failed to clean up LiveKit room:", cleanupError);
+            }
 
             throw socketError;
         }
-
 
         return res.status(201).json({
             success: true,
@@ -142,16 +169,28 @@ export const startVoiceCall = async (req, res) => {
 };
 
 
-
+/**
+ * Accepts an incoming call and returns the callee's LiveKit token.
+ */
 export const acceptIncomingVoiceCall = async (req, res) => {
     try {
-        const { callId } = req.body;
+        const { callId, calleePublicKey } = req.body;
         const userId = String(req.user.id);
 
         if (!callId) {
             return res.status(400).json({
                 success: false,
                 message: "Call ID is required.",
+            });
+        }
+
+        const validatedCalleePublicKey =
+            validateVoiceCallPublicKey(calleePublicKey);
+
+        if (!validatedCalleePublicKey) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid callee public key is required.",
             });
         }
 
@@ -172,7 +211,8 @@ export const acceptIncomingVoiceCall = async (req, res) => {
         }
 
         const chat = await Chat.findById(call.chatId)
-            .select("participants status");
+            .select("participants status")
+            .lean();
 
         if (
             !chat ||
@@ -191,7 +231,11 @@ export const acceptIncomingVoiceCall = async (req, res) => {
         }
 
         // Atomically transition the call from ringing to active.
-        const acceptedCall = await acceptVoiceCall(callId, userId);
+        const acceptedCall = await acceptVoiceCall(
+            call,
+            userId,
+            validatedCalleePublicKey
+        );
 
         if (!acceptedCall) {
             return res.status(409).json({
@@ -200,13 +244,18 @@ export const acceptIncomingVoiceCall = async (req, res) => {
             });
         }
 
-        // Create the LiveKit room only after successful acceptance.
-        try {
-            await createLiveKitRoom(call.roomName);
-        } catch (roomError) {
-            console.error("Failed to create LiveKit room:", roomError);
+        // Generate both participant tokens as part of the acceptance flow.
+        let calleeToken;
+        let callerToken;
 
-            // Roll back the active call if room creation fails.
+        try {
+            [calleeToken, callerToken] = await Promise.all([
+                createLiveKitToken(userId, call.roomName),
+                createLiveKitToken(call.callerId, call.roomName),
+            ]);
+        } catch (tokenError) {
+            console.error("Failed to generate LiveKit tokens:", tokenError);
+
             const terminatedCall = await terminateVoiceCall(
                 callId,
                 userId,
@@ -216,10 +265,7 @@ export const acceptIncomingVoiceCall = async (req, res) => {
             try {
                 await deleteLiveKitRoom(call.roomName);
             } catch (cleanupError) {
-                console.error(
-                    "Failed to clean up LiveKit room:",
-                    cleanupError
-                );
+                console.error("Failed to clean up LiveKit room:", cleanupError);
             }
 
             if (terminatedCall) {
@@ -244,9 +290,7 @@ export const acceptIncomingVoiceCall = async (req, res) => {
             });
         }
 
-
-        // Verify that the call is still active after room creation.
-        // This prevents an orphaned room if the call ended during creation.
+        // Verify that the call is still active before notifying the caller.
         const currentCall = await getVoiceCall(callId);
 
         if (!currentCall || currentCall.status !== "active") {
@@ -261,7 +305,7 @@ export const acceptIncomingVoiceCall = async (req, res) => {
 
             return res.status(409).json({
                 success: false,
-                message: "The call ended before the room could be prepared.",
+                message: "The call ended before it could be connected.",
             });
         }
 
@@ -275,6 +319,10 @@ export const acceptIncomingVoiceCall = async (req, res) => {
                     chatId: call.chatId,
                     calleeId: userId,
                     status: "active",
+                    calleePublicKey: acceptedCall.calleePublicKey,
+                    liveKitToken: callerToken,
+                    serverUrl: process.env.LIVEKIT_URL,
+                    roomName: call.roomName,
                 }
             );
         }
@@ -284,6 +332,9 @@ export const acceptIncomingVoiceCall = async (req, res) => {
             message: "Voice call accepted.",
             callId,
             roomName: call.roomName,
+            token: calleeToken,
+            serverUrl: process.env.LIVEKIT_URL,
+            callerPublicKey: acceptedCall.callerPublicKey,
         });
 
     } catch (error) {
@@ -344,8 +395,6 @@ const handleVoiceCallTermination = async (req, res, action) => {
             end: "voice:call:ended",
         };
 
-        // Notify the other participant immediately.
-        // Do not make socket notification wait for LiveKit cleanup.
         if (io) {
             io.to(`user-${otherUserId}`).emit(eventNames[action], {
                 callId: terminatedCall.callId,
@@ -355,22 +404,14 @@ const handleVoiceCallTermination = async (req, res, action) => {
             });
         }
 
-        // A LiveKit room is created only after the call is accepted.
-        // Therefore, ringing calls rejected or cancelled have no room to delete.
-        if (call.status === "active") {
-            try {
-                await deleteLiveKitRoom(terminatedCall.roomName);
-
-                console.log(
-                    `LiveKit room deleted: ${terminatedCall.roomName}`
-                );
-            } catch (error) {
-                console.error(
-                    `Failed to delete LiveKit room ${terminatedCall.roomName}:`,
-                    error
-                );
-            }
-        }
+        // Rooms now exist during ringing, so clean up for every termination.
+        // Cleanup is intentionally non-blocking for the HTTP response.
+        deleteLiveKitRoom(terminatedCall.roomName).catch((error) => {
+            console.error(
+                `Failed to delete LiveKit room ${terminatedCall.roomName}:`,
+                error
+            );
+        });
 
         const messages = {
             cancel: "Voice call cancelled.",
@@ -405,6 +446,9 @@ export const endVoiceCall = (req, res) =>
     handleVoiceCallTermination(req, res, "end");
 
 
+/**
+ * Fallback endpoint for reconnecting participants.
+ */
 export const getVoiceCallToken = async (req, res) => {
     try {
         const { callId } = req.body;
@@ -426,7 +470,6 @@ export const getVoiceCallToken = async (req, res) => {
             });
         }
 
-        // Only the two participants may join this call.
         if (
             userId !== call.callerId &&
             userId !== call.calleeId
@@ -444,9 +487,9 @@ export const getVoiceCallToken = async (req, res) => {
             });
         }
 
-        // Revalidate the chat before issuing a LiveKit token.
         const chat = await Chat.findById(call.chatId)
-            .select("participants status");
+            .select("participants status")
+            .lean();
 
         if (!chat || chat.status !== "accepted") {
             return res.status(403).json({

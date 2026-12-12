@@ -105,12 +105,14 @@ const userCallKey = (userId) => `voice:user:${userId}`;
  * Atomically reserves both participants for a new voice call.
  * Returns the call object if successful, or null if either user is busy.
  */
+
 export const reserveVoiceCall = async ({
     callId,
     callerId,
     calleeId,
     chatId,
     roomName,
+    callerPublicKey,
 }) => {
     callerId = String(callerId);
     calleeId = String(calleeId);
@@ -125,6 +127,7 @@ export const reserveVoiceCall = async ({
         calleeId,
         chatId: String(chatId),
         roomName,
+        callerPublicKey,
         status: "ringing",
         createdAt: new Date().toISOString(),
     };
@@ -144,6 +147,7 @@ export const reserveVoiceCall = async ({
 
     return Number(result) === 1 ? call : null;
 };
+
 
 /**
  * Retrieves a call by its ID.
@@ -213,26 +217,24 @@ export const terminateVoiceCall = async (callId, userId, action) => {
  * Accepts a ringing call and extends its Redis expiry.
  * Only the intended recipient can accept it.
  */
-export const acceptVoiceCall = async (callId, userId) => {
-    const call = await getVoiceCall(callId);
 
-    if (!call) return null;
-
+export const acceptVoiceCall = async (call, userId, calleePublicKey) => {
     const updatedCall = {
         ...call,
         status: "active",
+        calleePublicKey,
         acceptedAt: new Date().toISOString(),
     };
 
     const result = await redisClient.eval(acceptCallScript, {
         keys: [
-            callKey(callId),
+            callKey(call.callId),
             userCallKey(call.callerId),
             userCallKey(call.calleeId),
         ],
         arguments: [
             String(userId),
-            String(callId),
+            String(call.callId),
             JSON.stringify(updatedCall),
             String(ACTIVE_CALL_TTL_SECONDS),
         ],
@@ -240,3 +242,4 @@ export const acceptVoiceCall = async (callId, userId) => {
 
     return Number(result) === 1 ? updatedCall : null;
 };
+
