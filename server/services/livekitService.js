@@ -1,4 +1,3 @@
-
 import {
     AccessToken,
     RoomServiceClient,
@@ -25,16 +24,18 @@ const roomService = new RoomServiceClient(
 );
 
 /**
- * Generates a LiveKit access token for an authenticated participant.
+ * Generates a LiveKit access token for one participant.
+ *
+ * Tokens are issued while the call is still ringing, and clients join the
+ * room immediately, so the TTL is longer than the ringing window.
  */
-
 export const createLiveKitToken = async (identity, roomName) => {
     const token = new AccessToken(
         LIVEKIT_API_KEY,
         LIVEKIT_API_SECRET,
         {
             identity: String(identity),
-            ttl: "2m",
+            ttl: "5m",
         }
     );
 
@@ -73,9 +74,12 @@ export const deleteLiveKitRoom = async (roomName) => {
     }
 };
 
-
 /**
- * Explicitly creates a room for a voice call.
+ * Creates the room when the call starts.
+ *
+ * Every open tab of the callee joins while ringing (each with its own
+ * identity), so the room must allow more than two participants.
+ * Only the two call participants ever receive tokens.
  */
 export const createLiveKitRoom = async (roomName) => {
     if (!roomName) {
@@ -85,7 +89,6 @@ export const createLiveKitRoom = async (roomName) => {
     return await roomService.createRoom({
         name: roomName,
         emptyTimeout: 120,
-        maxParticipants: 2,
+        maxParticipants: 6,
     });
 };
-
