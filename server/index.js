@@ -20,6 +20,10 @@ import { releaseInstance } from "./services/instanceAllocator.js";
 import { sessionStreams } from "./services/sessionStream.js";
 import { initializeSessionPubSub } from "./services/sessionPubSub.js";
 import { initGeoService } from "./services/geoService.js";
+import {
+  startVoiceCallLifecycle,
+  stopVoiceCallLifecycle,
+} from "./services/voiceCallLifecycle.js";
 import { sendEventToQueue } from "./utils/sendEventToQueue.js";
 import {
   encryptMessageText,
@@ -105,14 +109,35 @@ const __dirname = path.dirname(__filename);
 
 const LOG_DIR = path.join(__dirname, "logs");
 
-if (!fs.existsSync(LOG_DIR)) {
-  fs.mkdirSync(LOG_DIR, { recursive: true });
-}
+fs.mkdirSync(LOG_DIR, { recursive: true });
 
-function getLogFilePath() {
+// Async, buffered logging. The previous appendFileSync call blocked the
+// whole event loop (sockets, HTTP, calls) on every log line.
+const MAX_LOG_BUFFER_BYTES = 8 * 1024 * 1024;
+
+let currentLogDate = null;
+let logStream = null;
+
+function getLogStream() {
   const date = new Date().toISOString().slice(0, 10);
 
-  return path.join(LOG_DIR, `backend-${date}.log`);
+  if (date !== currentLogDate) {
+    const previousStream = logStream;
+
+    currentLogDate = date;
+    logStream = fs.createWriteStream(
+      path.join(LOG_DIR, `backend-${date}.log`),
+      { flags: "a" }
+    );
+
+    logStream.on("error", (error) => {
+      process.stderr.write(`[LOGGER ERROR] ${error.message}\n`);
+    });
+
+    previousStream?.end();
+  }
+
+  return logStream;
 }
 
 function formatLogArgument(arg) {
@@ -133,14 +158,20 @@ function formatLogArgument(arg) {
 
 function writeToLogFile(level, args) {
   try {
+    const stream = getLogStream();
+
+    // If the disk can't keep up, drop lines instead of growing memory forever.
+    if (stream.writableLength > MAX_LOG_BUFFER_BYTES) {
+      return;
+    }
+
     const timestamp = new Date().toISOString();
     const message = args.map(formatLogArgument).join(" ");
-
     const instanceId = process.env.INSTANCE_ID || "unknown-instance";
 
-    const line = `[${timestamp}] [${level}] [instance=${instanceId}] ${message}\n`;
-
-    fs.appendFileSync(getLogFilePath(), line, "utf8");
+    stream.write(
+      `[${timestamp}] [${level}] [instance=${instanceId}] ${message}\n`
+    );
   } catch (error) {
     process.stderr.write(`[LOGGER ERROR] ${error.message}\n`);
   }
@@ -165,7 +196,7 @@ console.error = (...args) => {
   writeToLogFile("ERROR", args);
 };
 
-console.log(`File logging initialized: ${getLogFilePath()}`);
+console.log(`File logging initialized: ${LOG_DIR}`);
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -1450,8 +1481,11 @@ io.on("connection", (socket) => {
       );
     });
 
+    startVoiceCallLifecycle(io);
+
     process.on("SIGTERM", async () => {
       console.log("SIGTERM received, shutting down gracefully...");
+      stopVoiceCallLifecycle();
       server.close();
       await mongoose.disconnect();
       await Promise.all([

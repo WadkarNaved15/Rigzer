@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
-import { Mic, MicOff, Phone, PhoneCall, PhoneIncoming, PhoneOff, X } from "lucide-react";
+import {
+  Lock,
+  Mic,
+  MicOff,
+  Phone,
+  PhoneCall,
+  PhoneIncoming,
+  PhoneOff,
+  ShieldCheck,
+  Volume2,
+  X,
+} from "lucide-react";
 import { useVoiceCall } from "../../context/VoiceCallContext";
 
 const formatDuration = (totalSeconds: number) => {
@@ -13,15 +24,21 @@ const VoiceCallOverlay = () => {
     call,
     isMuted,
     error,
+    safetyCode,
+    isEncryptionVerified,
+    connectionState,
+    audioBlocked,
     acceptCall,
     rejectCall,
     cancelCall,
     endCall,
     toggleMute,
+    enableAudio,
     clearCallError,
   } = useVoiceCall();
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [showSafetyCode, setShowSafetyCode] = useState(false);
 
   useEffect(() => {
     if (call?.status !== "active") {
@@ -36,13 +53,10 @@ const VoiceCallOverlay = () => {
     return () => clearInterval(interval);
   }, [call?.status, call?.direction]);
 
+  // Collapse the safety code panel whenever a different call starts.
   useEffect(() => {
-    console.log(
-      "[VoiceCallOverlay] State changed:",
-      call?.status ?? "hidden",
-      performance.now()
-    );
-  }, [call?.status, call?.callId]);
+    setShowSafetyCode(false);
+  }, [call?.callId]);
 
   if (!call && !error) return null;
 
@@ -62,7 +76,7 @@ const VoiceCallOverlay = () => {
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="h-2 w-2 shrink-0 rounded-full bg-red-400" />
-          <span className="truncate">{error}</span>
+          <span className="break-words">{error}</span>
         </div>
         <button
           type="button"
@@ -80,20 +94,24 @@ const VoiceCallOverlay = () => {
   const isOutgoing = call.direction === "outgoing";
   const isConnecting = call.status === "connecting";
   const isActive = call.status === "active";
+  const isReconnecting = isActive && connectionState === "reconnecting";
 
   let statusText = "Incoming voice call";
   if (isOutgoing) statusText = "Calling...";
   if (isConnecting) statusText = "Connecting...";
   if (isActive) statusText = "Voice call connected";
+  if (isReconnecting) statusText = "Reconnecting...";
 
   const descriptionText = error
     ? error
     : isConnecting
       ? "Setting up secure audio..."
       : isActive
-        ? isMuted
-          ? "Microphone muted"
-          : "Connected"
+        ? isReconnecting
+          ? "Trying to restore the connection..."
+          : isMuted
+            ? "Microphone muted"
+            : "Connected"
         : isIncoming
           ? "Incoming audio call"
           : "Ringing...";
@@ -115,13 +133,15 @@ const VoiceCallOverlay = () => {
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-white/[0.02]">
           <div className="flex items-center gap-2 text-xs font-medium text-white/75">
             <span
-              className={`h-2 w-2 rounded-full ${isActive
-                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
-                  : isConnecting
-                    ? "bg-amber-400 animate-pulse"
-                    : isIncoming
-                      ? "bg-sky-400 animate-pulse"
-                      : "bg-amber-400 animate-pulse"
+              className={`h-2 w-2 rounded-full ${isReconnecting
+                  ? "bg-amber-400 animate-pulse"
+                  : isActive
+                    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
+                    : isConnecting
+                      ? "bg-amber-400 animate-pulse"
+                      : isIncoming
+                        ? "bg-sky-400 animate-pulse"
+                        : "bg-amber-400 animate-pulse"
                 }`}
             />
             <span>{statusText}</span>
@@ -182,6 +202,60 @@ const VoiceCallOverlay = () => {
               className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-white/70 hover:text-white underline underline-offset-4 transition-colors"
             >
               Dismiss error
+            </button>
+          )}
+
+          {/* Encryption status: the lock only appears once encrypted audio is confirmed */}
+          {isActive && (
+            <div className="mt-4 flex flex-col items-center gap-2 w-full">
+              {isEncryptionVerified ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-400/20 px-2.5 py-1 rounded-full">
+                  <Lock size={12} />
+                    Encryption active
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300 bg-amber-500/10 border border-amber-400/20 px-2.5 py-1 rounded-full">
+                  <Lock size={12} />
+                  Verifying encryption...
+                </span>
+              )}
+
+              {safetyCode && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowSafetyCode((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs text-white/60 hover:text-white underline underline-offset-4 transition-colors"
+                  >
+                    <ShieldCheck size={12} />
+                    {showSafetyCode ? "Hide security code" : "Verify security code"}
+                  </button>
+
+                  {showSafetyCode && (
+                    <div className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-3 text-center">
+                      <p className="font-mono text-sm tracking-wider tabular-nums text-white">
+                        {safetyCode}
+                      </p>
+                      <p className="mt-2 text-[11px] leading-snug text-white/55">
+                        Read this aloud and ask {call.remoteName} to read theirs.
+                        If the codes match, no one can be listening in on this call.
+                        If they differ, hang up.
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {isActive && audioBlocked && (
+            <button
+              type="button"
+              onClick={() => void enableAudio()}
+              className="mt-4 inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-medium text-white transition-colors"
+            >
+              <Volume2 size={16} />
+              Tap to enable audio
             </button>
           )}
         </div>
