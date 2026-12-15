@@ -42,6 +42,32 @@ const encryptionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// Voice call history entry. Only present when messageType === "call".
+//
+//   outcome:
+//     completed - the call was answered, then ended
+//     missed    - nobody answered before the ring timeout
+//     cancelled - the caller hung up while it was still ringing
+//     declined  - the recipient rejected the call
+//
+// senderId is always the caller and receiverId the recipient, so each
+// client can work out "incoming" or "outgoing" from senderId alone.
+const callSchema = new mongoose.Schema(
+  {
+    callId: { type: String, required: true },
+    outcome: {
+      type: String,
+      enum: ["completed", "missed", "cancelled", "declined"],
+      required: true,
+    },
+    durationSeconds: { type: Number, default: 0, min: 0 },
+    startedAt: { type: Date, default: null },
+    answeredAt: { type: Date, default: null },
+    endedAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     chatId: {
@@ -77,18 +103,22 @@ const messageSchema = new mongoose.Schema(
     },
     mediaType: { type: String, enum: ["image", "video", null], default: null },
 
-    // 🔥 post sharing
+    // 🔥 post sharing / call history
     messageType: {
       type: String,
-      enum: ["text", "media", "post"],
-      default: "text"
+      enum: ["text", "media", "post", "call"],
+      default: "text",
     },
 
     sharedPostId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Post",
-      default: null
+      default: null,
     },
+
+    // voice call history (messageType === "call")
+    call: { type: callSchema, default: undefined },
+
     // reply message
     replyTo: {
       messageId: {
@@ -133,12 +163,12 @@ const messageSchema = new mongoose.Schema(
     },
     seen: {
       type: Boolean,
-      default: false
+      default: false,
     },
     seenAt: {
       type: Date,
-      default: null
-    }
+      default: null,
+    },
   },
   { timestamps: true }
 );
@@ -146,7 +176,7 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({
   chatId: 1,
   createdAt: -1,
-  _id: -1
+  _id: -1,
 });
 
 messageSchema.index({
@@ -164,6 +194,16 @@ messageSchema.index({
   senderId: 1,
   receiverId: 1,
 });
+
+// One history entry per call, even if two requests race to record it.
+// Partial, so regular messages (which have no call) are not indexed.
+messageSchema.index(
+  { "call.callId": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "call.callId": { $type: "string" } },
+  }
+);
 
 const Message = mongoose.model("Message", messageSchema);
 export default Message;
