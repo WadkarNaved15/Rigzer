@@ -1,3 +1,18 @@
+export type CallOutcome = "completed" | "missed" | "cancelled" | "declined";
+
+export type MessageType = "text" | "media" | "post" | "call";
+
+export type MediaType = "image" | "video" | null;
+
+export interface CallInfo {
+  callId: string;
+  outcome: CallOutcome;
+  durationSeconds: number;
+  startedAt?: string | null;
+  answeredAt?: string | null;
+  endedAt?: string | null;
+}
+
 export interface ChatUser {
   id: string;
   name: string;
@@ -7,10 +22,6 @@ export interface ChatUser {
   lastSeen?: string;
   chatStatus?: string;
 }
-
-export type MessageType = "text" | "media" | "post";
-
-export type MediaType = "image" | "video" | null;
 
 export interface ReplyTo {
   messageId: string;
@@ -39,6 +50,7 @@ export interface Message {
   mediaType?: MediaType;
 
   messageType: MessageType;
+  call?: CallInfo | null;
 
   sharedPostId?: string | null;
 

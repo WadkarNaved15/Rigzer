@@ -3,6 +3,7 @@ import {
     terminateVoiceCall,
 } from "./voiceCallService.js";
 import { deleteLiveKitRoom } from "./livekitService.js";
+import { recordCallMessage } from "./voiceCallHistoryService.js";
 
 const SWEEP_INTERVAL_MS = 2000;
 
@@ -46,6 +47,14 @@ export const startVoiceCallLifecycle = (io) => {
                         reason: "timeout",
                         endedBy: "system",
                     });
+
+                // Add the "missed call" entry to the chat.
+                void recordCallMessage({
+                    io,
+                    call,
+                    action: "timeout",
+                    actorId: "system",
+                });
 
                 deleteLiveKitRoom(call.roomName).catch((error) => {
                     console.error(

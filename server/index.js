@@ -637,7 +637,7 @@ io.on("connection", (socket) => {
   const userId = socket.data.userId;
 
   socket.join(`user-${userId}`);
-  
+
   const registerPresence = async () => {
     try {
       await redisClient.sAdd("online-users", userId);
@@ -1218,6 +1218,13 @@ io.on("connection", (socket) => {
           });
         }
 
+        if (repliedMessage.messageType === "call") {
+          return respond({
+            success: false,
+            message: "Call entries can't be replied to",
+          });
+        }
+
         // The preview is derived server-side from the replied-to message:
         // decrypted through the shared path (legacy or versioned) and
         // re-encrypted with the active key and a fresh IV.
@@ -1373,6 +1380,9 @@ io.on("connection", (socket) => {
       const message = await Message.findById(messageId);
 
       if (!message) return;
+
+      // Call history entries are system records, not user messages.
+      if (message.messageType === "call") return;
 
       // Security: only sender can delete
       if (message.senderId.toString() !== socket.data.userId) {

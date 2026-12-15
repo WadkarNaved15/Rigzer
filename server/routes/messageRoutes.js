@@ -293,7 +293,7 @@ router.get("/:chatId", verifyToken, async (req, res) => {
 
     const messages = await Message.find(query)
       .select(
-        "senderId receiverId text encryption mediaUrl mediaKey mediaType messageType sharedPostId replyTo seen createdAt"
+        "senderId receiverId text encryption mediaUrl mediaKey mediaType messageType sharedPostId call replyTo seen createdAt"
       )
       .sort({
         createdAt: -1,

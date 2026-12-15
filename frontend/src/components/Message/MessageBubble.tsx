@@ -1,6 +1,13 @@
 import React, { useEffect, useRef } from "react";
 import SharedPostMessage from "../Home/SharedPostMessage";
 import { Message, MediaViewerState } from "./types";
+import {
+  Phone,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOff,
+  PhoneOutgoing,
+} from "lucide-react";
 
 interface MessageBubbleProps {
   msg: Message;
@@ -13,6 +20,74 @@ interface MessageBubbleProps {
   onReplyPreviewClick: (messageId: string) => void;
   onMediaClick: (media: MediaViewerState) => void;
 }
+
+const formatCallDuration = (totalSeconds: number) => {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = String(seconds % 60).padStart(2, "0");
+
+  return hours > 0
+    ? `${hours}:${String(mins).padStart(2, "0")}:${secs}`
+    : `${mins}:${secs}`;
+};
+
+const CallMessage: React.FC<{ msg: Message; isOutgoing: boolean }> = ({
+  msg,
+  isOutgoing,
+}) => {
+  const outcome = msg.call?.outcome;
+
+  let label = "Voice call";
+  let detail: string | null = null;
+  let Icon = Phone;
+  let isAlert = false;
+
+  switch (outcome) {
+    case "completed":
+      label = isOutgoing ? "Outgoing voice call" : "Incoming voice call";
+      detail = formatCallDuration(msg.call?.durationSeconds ?? 0);
+      Icon = isOutgoing ? PhoneOutgoing : PhoneIncoming;
+      break;
+
+    case "missed":
+      label = isOutgoing ? "No answer" : "Missed voice call";
+      Icon = PhoneMissed;
+      isAlert = !isOutgoing;
+      break;
+
+    case "cancelled":
+      label = isOutgoing ? "Cancelled call" : "Missed voice call";
+      Icon = isOutgoing ? PhoneOff : PhoneMissed;
+      isAlert = !isOutgoing;
+      break;
+
+    case "declined":
+      label = isOutgoing ? "Call declined" : "Declined voice call";
+      Icon = PhoneOff;
+      break;
+  }
+
+  return (
+    <div className="flex justify-center py-1">
+      <div
+        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs ${isAlert
+          ? "border-red-400/30 bg-red-500/10 text-red-300"
+          : "border-white/10 bg-white/5 text-white/70"
+          }`}
+      >
+        <Icon size={14} className="shrink-0" />
+        <span className="font-medium">{label}</span>
+        {detail && <span className="text-white/50">· {detail}</span>}
+        <span className="text-white/40">
+          {new Date(msg.createdAt).toLocaleString(undefined, {
+            timeStyle: "short",
+          })}
+        </span>
+      </div>
+    </div>
+  );
+};
 
 const MessageBubble: React.FC<MessageBubbleProps> = ({
   msg,
@@ -49,6 +124,10 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, [isMenuOpen, onToggleMenu, msg]);
+
+  if (msg.messageType === "call" && msg.call) {
+    return <CallMessage msg={msg} isOutgoing={isOwnMessage} />;
+  }
 
   return (
     <div className={`flex ${isOwnMessage ? "justify-end" : "justify-start"}`}>
@@ -165,8 +244,8 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
             >
               <p className="text-[11px] font-semibold text-white/70 mb-0.5">
                 {msg.replyTo.senderId === currentUser
-  ? "You"
-  : activeUserName || "Reply"}
+                  ? "You"
+                  : activeUserName || "Reply"}
               </p>
 
               {msg.replyTo.mediaType === "image" && (
@@ -200,10 +279,10 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
                         preload="metadata"
                         muted
                         className="
-            w-full h-full
-            object-cover
-            pointer-events-none
-          "
+                        w-full h-full
+                        object-cover
+                        pointer-events-none
+                      "
                       />
 
                       <div className="absolute inset-0 flex items-center justify-center bg-black/20">
