@@ -12,6 +12,7 @@ export const NotificationTypes = {
 
   LIKE: "LIKE",
   FOLLOW: "FOLLOW",
+  MISSED_CALL: "MISSED_CALL",
   WISHLIST: "WISHLIST",
 
   GAME_SESSION_REQUEST: "GAME_SESSION_REQUEST",

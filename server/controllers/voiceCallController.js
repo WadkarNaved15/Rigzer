@@ -125,6 +125,22 @@ export const startVoiceCall = async (req, res) => {
         }
 
         if (!calleeOnline) {
+            // Record the unanswered attempt in the shared chat and notify the callee.
+            // This runs in the background so it cannot delay or break the call response.
+            void recordCallMessage({
+                io: req.app.get("io"),
+                call: {
+                    callId: randomUUID(),
+                    callerId,
+                    calleeId,
+                    chatId: String(chat._id),
+                    status: "ringing",
+                    createdAt: new Date(),
+                },
+                action: "timeout",
+                actorId: "system",
+            });
+
             return res.status(409).json({
                 success: false,
                 message: "This user isn't available right now.",

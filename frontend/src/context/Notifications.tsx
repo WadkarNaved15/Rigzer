@@ -16,6 +16,7 @@ export interface NotificationType {
   | "COMMENT"
   | "FOLLOW"
   | "CHAT_REQUEST"
+  | "MISSED_CALL"
   | "MENTION_COMMENT"
   | "MENTION_POST"
   | "INTERACT_COMMENT"
@@ -23,6 +24,7 @@ export interface NotificationType {
   count: number;
   isRead: boolean;
   createdAt: string;
+  updatedAt?: string;
 
   actorsPreview: {
     _id: string;

@@ -1,5 +1,6 @@
 import Notification from "../models/Notifications.js";
 import axios from "axios";
+
 export const handleNotificationEvent = async (event) => {
   const { type, actorId, recipientId, postId, chatId } = event;
 
@@ -44,19 +45,33 @@ export const handleNotificationEvent = async (event) => {
   );
 
   console.log("✅ Notification Stored / Aggregated");
+
   // ✅ REALTIME SOCKET PUSH (Worker → Backend)
-  console.log("🚀 Pushing notification in real-time");
-  await axios.post(
-    `${process.env.BACKEND_URL}/api/internal-notify/notify-realtime`,
-    {
-      recipientId,
-      notificationId: notification._id,
-    },
-    {
-      headers: {
-        "x-internal-secret": process.env.INTERNAL_SECRET,
+  //
+  // The notification is already saved at this point. If the push fails
+  // (backend restarting, network blip) we must NOT throw: the SQS message
+  // would be redelivered and the notification counted a second time.
+  // The user still sees it the next time they load their notifications.
+  try {
+    await axios.post(
+      `${process.env.BACKEND_URL}/api/internal-notify/notify-realtime`,
+      {
+        recipientId,
+        notificationId: notification._id,
       },
-    }
-  );
-  console.log("🚀 Notification pushed in real-time");
+      {
+        headers: {
+          "x-internal-secret": process.env.INTERNAL_SECRET,
+        },
+        timeout: 5000,
+      }
+    );
+
+    console.log("🚀 Notification pushed in real-time");
+  } catch (error) {
+    console.error(
+      "⚠️ Realtime push failed (notification was still saved):",
+      error.message
+    );
+  }
 };
