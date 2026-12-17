@@ -1,8 +1,11 @@
 import Message from "../models/Message.js";
 import redisClient from "../config/redis.js";
+import { sendEventToQueue } from "../utils/sendEventToQueue.js";
 
 // The recipient never got to answer these, so they count as unread.
 const UNSEEN_OUTCOMES = new Set(["missed", "cancelled"]);
+const MISSED_CALL_NOTIFICATIONS_ENABLED =
+    process.env.MISSED_CALL_NOTIFICATIONS === "true";
 
 /**
  * Decides how a finished call is described in the chat.
@@ -93,6 +96,22 @@ export const recordCallMessage = async ({ io, call, action, actorId }) => {
                     senderId: String(call.callerId),
                     chatId,
                 });
+            }
+        }
+
+        // Create an app notification for genuinely unanswered calls.
+        // Queue failures must never interfere with voice call handling.
+        if (outcome === "missed" && MISSED_CALL_NOTIFICATIONS_ENABLED) {
+            try {
+                await sendEventToQueue({
+                    type: "MISSED_CALL",
+                    actorId: String(call.callerId),
+                    recipientId: String(call.calleeId),
+                    chatId,
+                    createdAt: new Date(),
+                });
+            } catch (error) {
+                console.error("Missed call notification queue error:", error);
             }
         }
 
