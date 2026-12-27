@@ -8,7 +8,7 @@ import MediaViewer from "../Media/MediaViewer";
 import { toast } from "react-toastify";
 
 import ChatToggleButton from "../Message/ChatToggleButton";
-import ChatHeader from "../Message/ChatHeader";
+import ChatLeftRail from "../Message/ChatLeftRail";
 import UsersListPanel from "../Message/UsersListPanel";
 import ChatMessageList from "../Message/ChatMessageList";
 import ChatInput from "../Message/ChatInput";
@@ -990,9 +990,6 @@ const MessagingComponent = () => {
     setIsMaximized(false);
   };
 
-  const leftSpacer = isMaximized && (
-    <div className="w-14 shrink-0 border-r border-white/10" />
-  );
 
   return (
     <>
@@ -1015,7 +1012,7 @@ const MessagingComponent = () => {
       {/* 2. Chat Window - Use isVisible here for the opacity/scale classes */}
       {isRendered && (
         <div
-          className={`fixed z-50 flex flex-col overflow-hidden transition-all duration-300 ease-in-out origin-bottom-right
+          className={`fixed z-50 flex flex-row overflow-hidden bg-[#0B0C10] transition-all duration-300 ease-in-out origin-bottom-right
       ${isVisible ? "opacity-100 scale-100" : "opacity-0 scale-50 pointer-events-none"}
       ${isMaximized
               ? "bottom-0 right-0 w-full h-full rounded-none"
@@ -1023,12 +1020,8 @@ const MessagingComponent = () => {
             } 
       ${isMinimized ? "h-16" : isMaximized ? "h-full" : "h-96"}
     `}
-          style={{
-            backgroundImage:
-              "radial-gradient(150% 150% at 0% 0%, #000000 0%, #000000 20%, #141b2e 100%)",
-          }}
         >
-          <ChatHeader
+          <ChatLeftRail
             isMinimized={isMinimized}
             isMaximized={isMaximized}
             usersCount={users.length}
@@ -1036,17 +1029,18 @@ const MessagingComponent = () => {
             onMinimizedActionClick={toggleModal}
             onToggleMaximize={toggleMaximize}
             onClose={toggleClose}
+            currentUserAvatar={user?.avatar}
+            currentUserName={user?.displayName || user?.username || "You"}
           />
 
           {!isMinimized && (
-            <div className="w-full flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div className="flex-1 min-w-0 h-full flex flex-col min-h-0 overflow-hidden bg-[#0B0C10]">
               {!activeChat ? (
                 <div
-                  className={`flex w-full h-full overflow-hidden ${isMaximized ? "max-w-[1920px] mx-auto" : "flex-col"
+                  className={`flex w-full h-full min-h-0 overflow-hidden ${isMaximized ? "flex-row max-w-[1920px] mx-auto" : "flex-col"
                     }`}
                 >
-                  {leftSpacer}
-                  <div className={`${isMaximized ? "w-80 border border-white/20 flex flex-col overflow-hidden" : "w-full flex flex-col overflow-hidden min-h-0"}`}>
+                  <div className={`${isMaximized ? "w-80 bg-[#0B0C10] flex flex-col overflow-hidden" : "w-full flex flex-col overflow-hidden min-h-0"}`}>
                     <UsersListPanel
                       isMaximized={isMaximized}
                       isSidebarVariant={false}
@@ -1061,7 +1055,7 @@ const MessagingComponent = () => {
                   </div>
 
                   {isMaximized && (
-                    <div className="flex-1 flex items-center justify-center overflow-hidden">
+                    <div className="box-border flex-1 flex items-center justify-center overflow-hidden bg-[#0F1116] border border-white/[0.07] my-3 mr-3 ml-1 rounded-[28px]">
                       <div className="text-center text-white/80">
                         <MessageCircle size={48} className="mx-auto mb-4 text-white/60" />
                         <h3 className="text-xl font-semibold mb-2">Welcome to Messages</h3>
@@ -1072,12 +1066,11 @@ const MessagingComponent = () => {
                 </div>
               ) : (
                 <div
-                  className={`flex w-full h-full overflow-hidden ${isMaximized ? "max-w-[1920px] mx-auto" : "flex-col"
+                  className={`flex w-full h-full min-h-0 overflow-hidden ${isMaximized ? "flex-row max-w-[1920px] mx-auto" : "flex-col"
                     }`}
                 >
-                  {leftSpacer}
                   {isMaximized && (
-                    <aside className="w-80 border border-white/20 flex flex-col overflow-hidden">
+                    <aside className="w-80 bg-[#0B0C10] flex flex-col overflow-hidden">
                       <UsersListPanel
                         isMaximized={isMaximized}
                         isSidebarVariant
@@ -1093,21 +1086,10 @@ const MessagingComponent = () => {
                     </aside>
                   )}
 
-                  <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden">
-                    {activeChatStatus === "accepted" && currentChatId && (
-                      <div className="flex items-center justify-end px-3 py-2 border-b border-white/10">
-                        <button
-                          type="button"
-                          onClick={handleStartVoiceCall}
-                          disabled={Boolean(call)}
-                          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#3D7A6E] hover:bg-[#32675D] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors"
-                          title={call ? "You are already handling a call" : "Start voice call"}
-                        >
-                          <Phone size={16} />
-                          <span>Voice Call</span>
-                        </button>
-                      </div>
-                    )}
+                  <div
+                    className={`box-border flex-1 flex flex-col min-h-0 overflow-hidden bg-[#0F1116] border border-white/[0.07] shadow-2xl ${isMaximized ? "my-3 mr-3 ml-1 rounded-[28px]" : "m-1.5 rounded-[22px]"
+                      }`}
+                  >
 
                     <ChatMessageList
                       isMaximized={isMaximized}
@@ -1146,6 +1128,11 @@ const MessagingComponent = () => {
                       showEmojiPicker={showEmojiPicker}
                       onToggleEmojiPicker={() => setShowEmojiPicker(!showEmojiPicker)}
                       onEmojiClick={onEmojiClick}
+                      canStartVoiceCall={
+                        activeChatStatus === "accepted" && Boolean(currentChatId)
+                      }
+                      isCallActive={Boolean(call)}
+                      onStartVoiceCall={handleStartVoiceCall}
                     />
                   </div>
                 </div>

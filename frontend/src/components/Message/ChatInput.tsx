@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from "react";
 import EmojiPicker from "emoji-picker-react";
-import { Paperclip, Smile, ArrowUp, X } from "lucide-react";
+import { Paperclip, Smile, ArrowUp, X, Phone } from "lucide-react";
 import { Message } from "./types";
 
 interface ChatInputProps {
@@ -19,6 +19,11 @@ interface ChatInputProps {
   // Reply state
   replyingTo: Message | null;
   onCancelReply: () => void;
+
+  // Voice call action (moved from header)
+  canStartVoiceCall?: boolean;
+  isCallActive?: boolean;
+  onStartVoiceCall?: () => void;
 }
 
 const MAX_HEIGHT = 160;
@@ -39,15 +44,16 @@ const ChatInput: React.FC<ChatInputProps> = ({
   // Reply
   replyingTo,
   onCancelReply,
+
+  // Voice call
+  canStartVoiceCall = false,
+  isCallActive = false,
+  onStartVoiceCall,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
-
-  // --------------------------------------------------
-  // Auto-grow textarea
-  // --------------------------------------------------
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -63,22 +69,13 @@ const ChatInput: React.FC<ChatInputProps> = ({
       el.scrollHeight > MAX_HEIGHT ? "auto" : "hidden";
   }, [message]);
 
-  // --------------------------------------------------
-  // Focus textarea when starting a reply
-  // --------------------------------------------------
-
   useEffect(() => {
     if (!replyingTo) return;
 
-    // Wait for the reply preview to render before focusing.
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
   }, [replyingTo]);
-
-  // --------------------------------------------------
-  // Close emoji picker when clicking outside
-  // --------------------------------------------------
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -103,10 +100,6 @@ const ChatInput: React.FC<ChatInputProps> = ({
     };
   }, [showEmojiPicker, onToggleEmojiPicker]);
 
-  // --------------------------------------------------
-  // Reply preview content
-  // --------------------------------------------------
-
   const getReplyPreview = () => {
     if (!replyingTo) return "";
 
@@ -129,15 +122,8 @@ const ChatInput: React.FC<ChatInputProps> = ({
     return "Message";
   };
 
-  const replySenderName =
-    replyingTo?.senderId === replyingTo?.receiverId
-      ? "You"
-      : replyingTo?.senderId === replyingTo?.receiverId
-        ? "You"
-        : "Message";
-
   return (
-    <footer className="flex-shrink-0 pl-2 pr-3 pb-2 sm:pl-3 sm:pr-4 sm:pb-3">
+    <footer className="flex-shrink-0 pl-2 pr-3 pb-2 sm:pl-3 sm:pr-4 sm:pb-3 bg-transparent">
       <div
         className={`flex flex-col ${isMaximized ? "mx-[3%]" : ""
           } rounded-[24px] border border-white/10
@@ -145,39 +131,33 @@ const ChatInput: React.FC<ChatInputProps> = ({
         focus-within:bg-white/[0.08]
         transition-colors`}
       >
-        {/* ================================================
-            Reply Preview
-            ================================================ */}
-
         {replyingTo && (
           <div className="px-3 pt-2.5">
             <div
               className="
-        flex items-center gap-2
-        rounded-xl
-        border-l-2 border-white/50
-        bg-white/[0.06]
-        px-3 py-2
-      "
+                flex items-center gap-2
+                rounded-xl
+                border-l-2 border-white/50
+                bg-white/[0.06]
+                px-3 py-2
+              "
             >
               <div className="min-w-0 flex-1 flex items-center gap-2">
-                {/* Image preview */}
                 {replyingTo.mediaType === "image" && replyingTo.mediaUrl && (
                   <img
                     src={replyingTo.mediaUrl}
                     alt="Reply preview"
                     crossOrigin="anonymous"
                     className="
-              w-12 h-12
-              rounded-md
-              object-cover
-              shrink-0
-              bg-black
-            "
+                      w-12 h-12
+                      rounded-md
+                      object-cover
+                      shrink-0
+                      bg-black
+                    "
                   />
                 )}
 
-                {/* Video preview */}
                 {replyingTo.mediaType === "video" && replyingTo.mediaUrl && (
                   <div className="relative w-12 h-12 shrink-0 overflow-hidden rounded-md bg-black">
                     <video
@@ -214,15 +194,15 @@ const ChatInput: React.FC<ChatInputProps> = ({
                 type="button"
                 onClick={onCancelReply}
                 className="
-          shrink-0
-          w-7 h-7
-          flex items-center justify-center
-          rounded-full
-          text-white/50
-          hover:text-white
-          hover:bg-white/[0.08]
-          transition-colors
-        "
+                  shrink-0
+                  w-7 h-7
+                  flex items-center justify-center
+                  rounded-full
+                  text-white/50
+                  hover:text-white
+                  hover:bg-white/[0.08]
+                  transition-colors
+                "
                 aria-label="Cancel reply"
               >
                 <X size={16} />
@@ -231,13 +211,8 @@ const ChatInput: React.FC<ChatInputProps> = ({
           </div>
         )}
 
-        {/* ================================================
-            Input Row
-            ================================================ */}
-
         <div className="flex items-end gap-1.5 sm:gap-2 p-1.5 sm:p-2">
           {/* Attachment */}
-
           <button
             type="button"
             onClick={onFileButtonClick}
@@ -260,7 +235,6 @@ const ChatInput: React.FC<ChatInputProps> = ({
           </button>
 
           {/* Text input */}
-
           <div className="flex-1 relative min-w-0 flex flex-col justify-end">
             {showEmojiPicker && (
               <div
@@ -287,7 +261,9 @@ const ChatInput: React.FC<ChatInputProps> = ({
                   ? "Accept this chat request to reply..."
                   : replyingTo
                     ? "Write a reply..."
-                    : "Type a message..."
+                    : activeUserName
+                      ? `Message ${activeUserName}...`
+                      : "Type a message..."
               }
               rows={1}
               className="
@@ -312,7 +288,6 @@ const ChatInput: React.FC<ChatInputProps> = ({
           </div>
 
           {/* Emoji */}
-
           <button
             ref={emojiButtonRef}
             type="button"
@@ -335,8 +310,35 @@ const ChatInput: React.FC<ChatInputProps> = ({
             <Smile size={18} />
           </button>
 
-          {/* Send */}
+          {/* Voice Call (moved from header) */}
+          {canStartVoiceCall && onStartVoiceCall && (
+            <button
+              type="button"
+              onClick={onStartVoiceCall}
+              disabled={isCallActive}
+              title={
+                isCallActive
+                  ? "You are already handling a call"
+                  : "Start voice call"
+              }
+              aria-label="Start voice call"
+              className="
+                shrink-0
+                w-9 h-9
+                flex items-center justify-center
+                rounded-full
+                hover:bg-white/[0.07]
+                hover:text-white
+                disabled:opacity-40
+                disabled:cursor-not-allowed
+                transition-colors
+              "
+            >
+              <Phone size={17} />
+            </button>
+          )}
 
+          {/* Send */}
           <button
             type="button"
             onClick={onSend}
