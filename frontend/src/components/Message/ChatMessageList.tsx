@@ -334,15 +334,15 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       style={{
         overflowAnchor: "none",
       }}
-      className="relative flex-1 h-full min-h-0 overflow-y-auto"
+      className="relative flex-1 h-full min-h-0 overflow-y-auto bg-transparent"
     >
       {loadingMore && (
-        <div className="absolute top-2 left-0 right-0 z-10 flex justify-center pointer-events-none">
-          <div className="w-5 h-5 border-2 border-white/30 border-t-transparent rounded-full animate-spin" />
+        <div className="sticky top-2 z-10 flex justify-center pointer-events-none">
+          <div className="w-5 h-5 border-2 border-white/35 border-t-transparent rounded-full animate-spin" />
         </div>
       )}
 
-      <div className="pl-2 pr-3 py-3 sm:pl-3 sm:pr-4 sm:py-4 space-y-3">
+      <div className="px-3 py-3 sm:px-5 sm:py-4 space-y-3">
         {messages.map((msg) => {
           const messageId = msg._id || msg.clientId || msg.tempId || msg.id;
 
@@ -351,10 +351,10 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
               key={messageId}
               data-message-id={messageId}
               className="
-        rounded-2xl
-        transition-all duration-300
-        [&[data-reply-highlight='true']]:bg-white/10
-      "
+                rounded-2xl
+                transition-all duration-300
+                [&[data-reply-highlight='true']]:bg-white/10
+              "
             >
               <MessageBubble
                 msg={msg}
