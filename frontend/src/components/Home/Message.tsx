@@ -1055,7 +1055,7 @@ const MessagingComponent = () => {
                   </div>
 
                   {isMaximized && (
-                    <div className="box-border flex-1 flex items-center justify-center overflow-hidden bg-[#0F1116] border border-white/[0.07] my-3 mr-3 ml-1 rounded-[28px]">
+                    <div className="box-border ml-auto lg:w-[70%] w-full min-w-[360px] flex items-center justify-center overflow-hidden bg-[#0F1116] border border-white/[0.07] my-3 mr-3 rounded-[28px]">
                       <div className="text-center text-white/80">
                         <MessageCircle size={48} className="mx-auto mb-4 text-white/60" />
                         <h3 className="text-xl font-semibold mb-2">Welcome to Messages</h3>
@@ -1063,6 +1063,7 @@ const MessagingComponent = () => {
                       </div>
                     </div>
                   )}
+
                 </div>
               ) : (
                 <div
@@ -1087,7 +1088,9 @@ const MessagingComponent = () => {
                   )}
 
                   <div
-                    className={`box-border flex-1 flex flex-col min-h-0 overflow-hidden bg-[#0F1116] border border-white/[0.07] shadow-2xl ${isMaximized ? "my-3 mr-3 ml-1 rounded-[28px]" : "m-1.5 rounded-[22px]"
+                    className={`box-border ml-auto flex flex-col min-h-0 overflow-hidden bg-[#0F1116] border border-white/[0.07] shadow-2xl ${isMaximized
+                      ? "lg:w-[70%] w-full min-w-[360px] my-3 mr-3 rounded-[28px]"
+                      : "w-full m-1.5 rounded-[22px]"
                       }`}
                   >
 
