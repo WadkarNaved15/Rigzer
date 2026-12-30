@@ -702,6 +702,111 @@ io.on("connection", (socket) => {
     socket.leave(chatId.toString());
   });
 
+
+  // ============================================
+  // SECURE TYPING INDICATORS
+  // ============================================
+
+  const getTypingRecipient = async (chatId) => {
+    if (
+      typeof chatId !== "string" ||
+      !mongoose.isValidObjectId(chatId)
+    ) {
+      return null;
+    }
+
+    const chat = await Chat.findOne({
+      _id: chatId,
+      participants: userId,
+    })
+      .select("_id participants status")
+      .lean();
+
+    if (!chat || chat.status === "declined") {
+      return null;
+    }
+
+    const participantIds = chat.participants.map((id) =>
+      id.toString()
+    );
+
+    if (!participantIds.includes(userId)) {
+      return null;
+    }
+
+    const recipientId = participantIds.find(
+      (id) => id !== userId
+    );
+
+    if (!recipientId) {
+      return null;
+    }
+
+    return {
+      chatId: chat._id.toString(),
+      recipientId,
+    };
+  };
+
+  socket.on("chat:typing", async (data) => {
+    try {
+      if (!data || typeof data !== "object") return;
+
+      const withinLimit = await checkSocketRateLimit(
+        userId,
+        "chat_typing",
+        15,
+        10
+      );
+
+      if (!withinLimit) return;
+
+      const target = await getTypingRecipient(data.chatId);
+
+      if (!target) return;
+
+      io.to(`user-${target.recipientId}`).emit(
+        "chat:user-typing",
+        {
+          chatId: target.chatId,
+          userId,
+        }
+      );
+    } catch (err) {
+      console.error("Chat typing event error:", err);
+    }
+  });
+
+  socket.on("chat:stop-typing", async (data) => {
+    try {
+      if (!data || typeof data !== "object") return;
+
+      const withinLimit = await checkSocketRateLimit(
+        userId,
+        "chat_stop_typing",
+        20,
+        10
+      );
+
+      if (!withinLimit) return;
+
+      const target = await getTypingRecipient(data.chatId);
+
+      if (!target) return;
+
+      io.to(`user-${target.recipientId}`).emit(
+        "chat:user-stop-typing",
+        {
+          chatId: target.chatId,
+          userId,
+        }
+      );
+    } catch (err) {
+      console.error("Chat stop-typing event error:", err);
+    }
+  });
+
+
   // ============================================
   // SECURE POST SHARING
   // ============================================

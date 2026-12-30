@@ -59,84 +59,113 @@
     max-width: 100%;
     height: auto;
   }
+
   /* Add this to your existing .tiptap styles in globals.css */
 
-.tiptap ul {
-  list-style-type: disc !important;
-  padding-left: 1.5rem !important;
-  margin-bottom: 1.25rem !important;
+  .tiptap ul {
+    list-style-type: disc !important;
+    padding-left: 1.5rem !important;
+    margin-bottom: 1.25rem !important;
+  }
+
+  .tiptap ol {
+    list-style-type: decimal !important;
+    padding-left: 1.5rem !important;
+    margin-bottom: 1.25rem !important;
+  }
+
+  .tiptap li {
+    margin-bottom: 0.5rem !important;
+    color: var(--color-text-body);
+  }
+
+  .tiptap li p {
+    margin-bottom: 0 !important;
+    /* Prevents double spacing inside list items */
+  }
 }
 
-.tiptap ol {
-  list-style-type: decimal !important;
-  padding-left: 1.5rem !important;
-  margin-bottom: 1.25rem !important;
-}
-
-.tiptap li {
-  margin-bottom: 0.5rem !important;
-  color: var(--color-text-body);
-}
-
-.tiptap li p {
-  margin-bottom: 0 !important; /* Prevents double spacing inside list items */
-}
-}
 @layer utilities {
 
   @keyframes scroll-left {
-  0% {
-    transform: translateX(0);
+    0% {
+      transform: translateX(0);
+    }
+
+    100% {
+      transform: translateX(-50%);
+    }
   }
-  100% {
-    transform: translateX(-50%);
+
+  .animate-scroll {
+    animation: scroll-left 50s linear infinite;
   }
-}
-.animate-scroll {
-  animation: scroll-left 50s linear infinite;
-}
-.resize-handle {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  background: white;
-  border: 2px solid #3b82f6;
-  border-radius: 50%;
-  z-index: 200;
-  cursor: pointer;
-}
 
-/* Cursors */
-.resize-handle.top { cursor: n-resize; }
-.resize-handle.bottom { cursor: s-resize; }
-.resize-handle.left { cursor: w-resize; }
-.resize-handle.right { cursor: e-resize; }
-.resize-handle.top-left { cursor: nw-resize; }
-.resize-handle.top-right { cursor: ne-resize; }
-.resize-handle.bottom-left { cursor: sw-resize; }
-.resize-handle.bottom-right { cursor: se-resize; } 
+  .resize-handle {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    background: white;
+    border: 2px solid #3b82f6;
+    border-radius: 50%;
+    z-index: 200;
+    cursor: pointer;
+  }
+
+  /* Cursors */
+  .resize-handle.top {
+    cursor: n-resize;
+  }
+
+  .resize-handle.bottom {
+    cursor: s-resize;
+  }
+
+  .resize-handle.left {
+    cursor: w-resize;
+  }
+
+  .resize-handle.right {
+    cursor: e-resize;
+  }
+
+  .resize-handle.top-left {
+    cursor: nw-resize;
+  }
+
+  .resize-handle.top-right {
+    cursor: ne-resize;
+  }
+
+  .resize-handle.bottom-left {
+    cursor: sw-resize;
+  }
+
+  .resize-handle.bottom-right {
+    cursor: se-resize;
+  }
 
 
-.animate-scroll:hover {
-  animation-play-state: paused;
-}
+  .animate-scroll:hover {
+    animation-play-state: paused;
+  }
 
   .perspective-1000 {
     perspective: 1500px;
   }
-  
+
   .preserve-3d {
     transform-style: preserve-3d;
   }
-  
+
   .backface-hidden {
     backface-visibility: hidden;
   }
 
-.face {
+  .face {
     @apply absolute w-full h-full bg-transparent backface-hidden;
   }
-  
+
   /* .face-front {
     transform: translateZ(300px);
   }
@@ -149,6 +178,7 @@
     transform: rotateY(180deg) translateZ(300px);
   } */
 }
+
 :root {
   --color-bg-primary: #1A1A1A;
   --color-bg-secondary: #1F1F1F;
@@ -448,6 +478,7 @@ body {
     opacity: 0;
     transform: translateY(10px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -459,6 +490,7 @@ body {
     opacity: 0;
     transform: translateX(15px);
   }
+
   to {
     opacity: 1;
     transform: translateX(0);
@@ -470,6 +502,7 @@ body {
     opacity: 0;
     transform: scale(0.96);
   }
+
   to {
     opacity: 1;
     transform: scale(1);
@@ -488,12 +521,35 @@ body {
   animation: scaleIn 0.25s ease-out forwards;
 }
 
-.animate-delay-100 { animation-delay: 0.1s; opacity: 0; }
-.animate-delay-200 { animation-delay: 0.2s; opacity: 0; }
-.animate-delay-300 { animation-delay: 0.3s; opacity: 0; }
-.animate-delay-400 { animation-delay: 0.4s; opacity: 0; }
-.animate-delay-500 { animation-delay: 0.5s; opacity: 0; }
-.animate-delay-600 { animation-delay: 0.6s; opacity: 0; }
+.animate-delay-100 {
+  animation-delay: 0.1s;
+  opacity: 0;
+}
+
+.animate-delay-200 {
+  animation-delay: 0.2s;
+  opacity: 0;
+}
+
+.animate-delay-300 {
+  animation-delay: 0.3s;
+  opacity: 0;
+}
+
+.animate-delay-400 {
+  animation-delay: 0.4s;
+  opacity: 0;
+}
+
+.animate-delay-500 {
+  animation-delay: 0.5s;
+  opacity: 0;
+}
+
+.animate-delay-600 {
+  animation-delay: 0.6s;
+  opacity: 0;
+}
 
 .prose-editorial {
   font-size: 1.0625rem;
@@ -553,7 +609,8 @@ body {
 .skeleton-shimmer {
   position: relative;
   overflow: hidden;
-  background-color: #e5e7eb; /* light gray */
+  background-color: #e5e7eb;
+  /* light gray */
 }
 
 .dark .skeleton-shimmer {
@@ -565,22 +622,18 @@ body {
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.4),
-    transparent
-  );
+  background: linear-gradient(90deg,
+      transparent,
+      rgba(255, 255, 255, 0.4),
+      transparent);
   animation: shimmer 1.5s infinite;
 }
 
 .dark .skeleton-shimmer::after {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.08),
-    transparent
-  );
+  background: linear-gradient(90deg,
+      transparent,
+      rgba(255, 255, 255, 0.08),
+      transparent);
 }
 
 @keyframes shimmer {
@@ -636,44 +689,107 @@ body {
   min-height: 0;
 
   animation:
-    gameTileEnter
-    500ms
-    cubic-bezier(0.16, 1, 0.3, 1)
-    both;
+    gameTileEnter 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 
 
 @keyframes tile-in {
-  from { opacity: 0; transform: translateY(14px) scale(0.98); }
-  to   { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
+
 @keyframes fade-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
+
 @keyframes modal-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.985); }
-  to   { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
+
 @keyframes twinkle {
-  0%, 100% { opacity: 0.1; }
-  50%      { opacity: 0.95; }
+
+  0%,
+  100% {
+    opacity: 0.1;
+  }
+
+  50% {
+    opacity: 0.95;
+  }
 }
 
-.game-tile-enter { animation: tile-in 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.hero-fade       { animation: fade-in 700ms ease both; }
-.modal-in        { animation: modal-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.scrim-in        { animation: fade-in 180ms ease both; }
-.ember           { animation: twinkle 4.4s ease-in-out infinite; }
+.game-tile-enter {
+  animation: tile-in 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
 
-.no-scrollbar { scrollbar-width: none; }
-.no-scrollbar::-webkit-scrollbar { display: none; }
+.hero-fade {
+  animation: fade-in 700ms ease both;
+}
+
+.modal-in {
+  animation: modal-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.scrim-in {
+  animation: fade-in 180ms ease both;
+}
+
+.ember {
+  animation: twinkle 4.4s ease-in-out infinite;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
+
   .game-tile-enter,
   .hero-fade,
   .modal-in,
   .scrim-in,
-  .ember { animation: none; }
+  .ember {
+    animation: none;
+  }
+}
+
+@keyframes typingPulse {
+
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
 }

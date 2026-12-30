@@ -383,18 +383,67 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
             />
           )}
 
-          <p
-            className={`text-[10px] mt-1 text-right self-end leading-none ${isMedia
-              ? "text-gray-400"
-              : isOwnMessage
-                ? "text-gray-300"
-                : "text-gray-500"
+
+          <div
+            className={`flex items-center gap-1 text-[10px] mt-1 self-end leading-none ${isMedia
+                ? "text-gray-400"
+                : isOwnMessage
+                  ? "text-gray-300"
+                  : "text-gray-500"
               }`}
           >
-            {new Date(msg.createdAt).toLocaleString(undefined, {
-              timeStyle: "short",
-            })}
-          </p>
+            <span>
+              {new Date(msg.createdAt).toLocaleString(undefined, {
+                timeStyle: "short",
+              })}
+            </span>
+
+            {isOwnMessage && msg._id && msg.messageType !== "call" && (
+              msg.seen ? (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="15"
+                  height="12"
+                  viewBox="0 0 18 12"
+                  fill="none"
+                  aria-label="Seen"
+                >
+                  <path
+                    d="M1 6L4.5 9.5L11 2"
+                    stroke="#53C8F5"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M7 6L10.5 9.5L17 2"
+                    stroke="#53C8F5"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="13"
+                  height="12"
+                  viewBox="0 0 18 12"
+                  fill="none"
+                  aria-label="Sent"
+                >
+                  <path
+                    d="M2 6L6 10L16 2"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )
+            )}
+          </div>
+
         </div>
       </div>
     </div>

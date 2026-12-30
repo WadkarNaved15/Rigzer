@@ -160,29 +160,105 @@ router.get("/unread-counts", verifyToken, async (req, res) => {
 // ====================================================
 // PUT /api/messages/seen/:chatId — Mark messages seen
 // ====================================================
+
 router.put("/seen/:chatId", verifyToken, async (req, res) => {
   try {
     const userId = req.user.id;
     const { chatId } = req.params;
 
+    // 1. Verify authenticated user belongs to this chat.
     const chat = await verifyChatParticipant(chatId, userId);
+
     if (!chat) {
-      return res.status(403).json({ message: "Unauthorized access to chat" });
+      return res.status(403).json({
+        message: "Unauthorized access to chat",
+      });
     }
 
+    // 2. Resolve the other participant from the database.
+    const otherParticipantId = chat.participants
+      .map((id) => id.toString())
+      .find((id) => id !== userId.toString());
+
+    if (!otherParticipantId) {
+      return res.status(400).json({
+        message: "Invalid chat participants",
+      });
+    }
+
+    // 3. Find the newest unread message actually addressed to this user.
+    const latestUnreadMessage = await Message.findOne({
+      chatId,
+      receiverId: userId,
+      senderId: otherParticipantId,
+      seen: false,
+      messageType: { $ne: "call" },
+    })
+      .sort({ createdAt: -1, _id: -1 })
+      .select("_id createdAt")
+      .lean();
+
+    // Idempotent: nothing to update or notify.
+    if (!latestUnreadMessage) {
+      return res.json({
+        success: true,
+        modifiedCount: 0,
+      });
+    }
+
+    const seenAt = new Date();
+
+    // 4. Mark incoming messages up to the identified cursor as seen.
+    // The cursor prevents a concurrently arriving newer message from
+    // being incorrectly included in this read operation.
     const result = await Message.updateMany(
       {
         chatId,
-        senderId: { $ne: userId },
+        receiverId: userId,
+        senderId: otherParticipantId,
         seen: false,
+        messageType: { $ne: "call" },
+        $or: [
+          {
+            createdAt: { $lt: latestUnreadMessage.createdAt },
+          },
+          {
+            createdAt: latestUnreadMessage.createdAt,
+            _id: { $lte: latestUnreadMessage._id },
+          },
+        ],
       },
       {
         $set: {
           seen: true,
-          seenAt: new Date(),
+          seenAt,
         },
       }
     );
+
+    // 5. Notify the sender only when records actually changed.
+    if (result.modifiedCount > 0) {
+      // Invalidate cached messages so future fetches retrieve updated read receipts.
+      await redisClient.del(`chat:messages:${chat._id}`).catch((err) => {
+        console.error("[READ RECEIPTS] Redis cache invalidation error:", err);
+      });
+
+      const io = req.app.get("io");
+
+      if (io) {
+        io.to(`user-${otherParticipantId}`).emit("messages-seen", {
+          chatId: chat._id.toString(),
+          readerId: userId.toString(),
+          throughMessageId: latestUnreadMessage._id.toString(),
+          throughCreatedAt: latestUnreadMessage.createdAt,
+          seenAt: seenAt.toISOString(),
+        });
+      } else {
+        console.error(
+          "[READ RECEIPTS] Socket.IO instance unavailable"
+        );
+      }
+    }
 
     return res.json({
       success: true,
@@ -190,9 +266,13 @@ router.put("/seen/:chatId", verifyToken, async (req, res) => {
     });
   } catch (err) {
     console.error("Mark seen error:", err);
-    return res.status(500).json({ message: "Failed to mark messages as seen" });
+
+    return res.status(500).json({
+      message: "Failed to mark messages as seen",
+    });
   }
 });
+
 
 // ====================================================
 // GET /api/messages/:chatId — Paginated chat history
@@ -242,11 +322,11 @@ router.get("/:chatId", verifyToken, async (req, res) => {
           const oldest = messages[0];
           const nextCursor = oldest
             ? Buffer.from(
-                JSON.stringify({
-                  createdAt: oldest.createdAt,
-                  _id: oldest._id,
-                })
-              ).toString("base64")
+              JSON.stringify({
+                createdAt: oldest.createdAt,
+                _id: oldest._id,
+              })
+            ).toString("base64")
             : null;
 
           return res.json({
@@ -293,7 +373,7 @@ router.get("/:chatId", verifyToken, async (req, res) => {
 
     const messages = await Message.find(query)
       .select(
-        "senderId receiverId text encryption mediaUrl mediaKey mediaType messageType sharedPostId call replyTo seen createdAt"
+        "senderId receiverId text encryption mediaUrl mediaKey mediaType messageType sharedPostId call replyTo seen seenAt createdAt"
       )
       .sort({
         createdAt: -1,
@@ -315,11 +395,11 @@ router.get("/:chatId", verifyToken, async (req, res) => {
     const oldest = messages[0];
     const nextCursor = oldest
       ? Buffer.from(
-          JSON.stringify({
-            createdAt: oldest.createdAt,
-            _id: oldest._id,
-          })
-        ).toString("base64")
+        JSON.stringify({
+          createdAt: oldest.createdAt,
+          _id: oldest._id,
+        })
+      ).toString("base64")
       : null;
 
     // ====================================================

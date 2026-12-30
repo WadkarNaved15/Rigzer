@@ -26,6 +26,17 @@ const MessagingComponent = () => {
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [message, setMessage] = useState("");
+
+  // Typing indicator state
+  const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
+
+  // Local typing management
+  const isTypingRef = useRef(false);
+  const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTypingEmitAtRef = useRef(0);
+
+  // Incoming typing indicator timeout
+  const incomingTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [activeChat, setActiveChat] = useState<ChatId | null>(null);
@@ -488,9 +499,60 @@ const MessagingComponent = () => {
     }
   };
 
-  const onEmojiClick = (emojiData: { emoji: string }) => {
-    setMessage((prev) => prev + emojiData.emoji);
+  const stopTyping = () => {
+    if (typingStopTimerRef.current) {
+      clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+
+    if (isTypingRef.current && socket && currentChatId) {
+      socket.emit("chat:stop-typing", {
+        chatId: currentChatId,
+      });
+    }
+
+    isTypingRef.current = false;
+    lastTypingEmitAtRef.current = 0;
   };
+
+  const handleMessageChange = (nextMessage: string) => {
+    setMessage(nextMessage);
+
+    if (!nextMessage.trim() || !canSendMessages || !activeChat || !currentChatId || !socket) {
+      stopTyping();
+      return;
+    }
+
+    const now = Date.now();
+
+    // Emit immediately when typing starts, then at most every 2 seconds.
+    if (
+      !isTypingRef.current ||
+      now - lastTypingEmitAtRef.current >= 2000
+    ) {
+      socket.emit("chat:typing", {
+        chatId: currentChatId,
+      });
+
+      lastTypingEmitAtRef.current = now;
+    }
+
+    isTypingRef.current = true;
+
+    // Stop typing after 1.5 seconds of inactivity.
+    if (typingStopTimerRef.current) {
+      clearTimeout(typingStopTimerRef.current);
+    }
+
+    typingStopTimerRef.current = setTimeout(() => {
+      stopTyping();
+    }, 1500);
+  };
+
+  const onEmojiClick = (emojiData: { emoji: string }) => {
+    handleMessageChange(message + emojiData.emoji);
+  };
+
 
   useEffect(() => {
     if (!currentUser) return;
@@ -644,6 +706,178 @@ const MessagingComponent = () => {
     };
   }, [socket, currentUser, activeChat, currentChatId]);
 
+
+  useEffect(() => {
+    if (!socket || !currentUser) return;
+
+    const handleMessagesSeen = (event: {
+      chatId: string;
+      readerId: string;
+      throughMessageId: string;
+      throughCreatedAt: string;
+      seenAt: string;
+    }) => {
+      const {
+        chatId,
+        readerId,
+        throughMessageId,
+        throughCreatedAt,
+        seenAt,
+      } = event;
+
+      if (
+        !chatId ||
+        !readerId ||
+        !throughMessageId ||
+        !throughCreatedAt ||
+        !seenAt
+      ) {
+        return;
+      }
+
+      const throughTime = new Date(throughCreatedAt).getTime();
+
+      if (!Number.isFinite(throughTime)) return;
+
+      setConversations((prev) => {
+        const existingMessages = prev[readerId];
+
+        if (!existingMessages?.length) return prev;
+
+        let changed = false;
+
+        const updatedMessages = existingMessages.map((msg) => {
+          // Only update persisted outgoing normal messages.
+          if (
+            !msg._id ||
+            msg.senderId !== currentUser ||
+            msg.receiverId !== readerId ||
+            String(msg.chatId) !== chatId ||
+            msg.messageType === "call"
+          ) {
+            return msg;
+          }
+
+          const messageTime = new Date(msg.createdAt).getTime();
+
+          if (!Number.isFinite(messageTime)) return msg;
+
+          // Include messages before the cursor and the cursor itself.
+          const isAtOrBeforeCursor =
+            messageTime < throughTime ||
+            (
+              messageTime === throughTime &&
+              msg._id <= throughMessageId
+            );
+
+          if (!isAtOrBeforeCursor) return msg;
+
+          if (msg.seen && msg.seenAt === seenAt) return msg;
+
+          changed = true;
+
+          return {
+            ...msg,
+            seen: true,
+            seenAt,
+          };
+        });
+
+        if (!changed) return prev;
+
+        return {
+          ...prev,
+          [readerId]: updatedMessages,
+        };
+      });
+    };
+
+    socket.on("messages-seen", handleMessagesSeen);
+
+    return () => {
+      socket.off("messages-seen", handleMessagesSeen);
+    };
+  }, [socket, currentUser]);
+
+  useEffect(() => {
+    if (!socket || !currentUser) return;
+
+    const clearIncomingTyping = () => {
+      if (incomingTypingTimerRef.current) {
+        clearTimeout(incomingTypingTimerRef.current);
+        incomingTypingTimerRef.current = null;
+      }
+
+      setIsOtherUserTyping(false);
+    };
+
+    const handleUserTyping = (event: {
+      chatId: string;
+      userId: string;
+    }) => {
+      if (
+        !event ||
+        event.chatId !== currentChatId ||
+        event.userId !== activeChat
+      ) {
+        return;
+      }
+
+      setIsOtherUserTyping(true);
+
+      if (incomingTypingTimerRef.current) {
+        clearTimeout(incomingTypingTimerRef.current);
+      }
+
+      // Safety fallback if the stop event is missed.
+      incomingTypingTimerRef.current = setTimeout(() => {
+        setIsOtherUserTyping(false);
+        incomingTypingTimerRef.current = null;
+      }, 3500);
+    };
+
+    const handleUserStopTyping = (event: {
+      chatId: string;
+      userId: string;
+    }) => {
+      if (
+        !event ||
+        event.chatId !== currentChatId ||
+        event.userId !== activeChat
+      ) {
+        return;
+      }
+
+      clearIncomingTyping();
+    };
+
+    socket.on("chat:user-typing", handleUserTyping);
+    socket.on("chat:user-stop-typing", handleUserStopTyping);
+
+    return () => {
+      socket.off("chat:user-typing", handleUserTyping);
+      socket.off("chat:user-stop-typing", handleUserStopTyping);
+
+      if (incomingTypingTimerRef.current) {
+        clearTimeout(incomingTypingTimerRef.current);
+        incomingTypingTimerRef.current = null;
+      }
+      setIsOtherUserTyping(false);
+    };
+  }, [socket, currentUser, currentChatId, activeChat]);
+
+  useEffect(() => {
+    return () => {
+      if (typingStopTimerRef.current) {
+        clearTimeout(typingStopTimerRef.current);
+      }
+
+      if (incomingTypingTimerRef.current) {
+        clearTimeout(incomingTypingTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!socket) return;
 
@@ -671,6 +905,8 @@ const MessagingComponent = () => {
     if (!canSendMessages) return;
     const file = e.target.files?.[0];
     if (!file || !currentChatId || !activeChat || !currentUser) return;
+
+    stopTyping();
 
     const toastId = toast.loading("Uploading... 0%");
 
@@ -753,8 +989,9 @@ const MessagingComponent = () => {
     }
   };
 
+
   const markChatAsSeen = (chatId: string, userId: string) => {
-    if (!unreadCounts[userId]) return;
+    if (!chatId || !userId) return;
 
     axios
       .put(
@@ -762,7 +999,9 @@ const MessagingComponent = () => {
         {},
         { withCredentials: true }
       )
-      .catch(console.error);
+      .catch((error) => {
+        console.error("Failed to mark messages as seen:", error);
+      });
 
     setUnreadCounts((prev) => ({
       ...prev,
@@ -775,6 +1014,10 @@ const MessagingComponent = () => {
       toast.error("Cannot chat with yourself");
       return;
     }
+
+    stopTyping();
+    setIsOtherUserTyping(false);
+
     const requestId = ++chatRequestIdRef.current;
     try {
       if (currentChatId && socket) {
@@ -879,6 +1122,8 @@ const MessagingComponent = () => {
     if (!canSendMessages) return;
     if (!message.trim() || !activeChat) return;
 
+    stopTyping();
+
     const tempId = crypto.randomUUID();
 
     const replyTo = replyingTo?._id
@@ -964,6 +1209,9 @@ const MessagingComponent = () => {
   };
 
   const toggleClose = () => {
+    stopTyping();
+    setIsOtherUserTyping(false);
+
     if (currentChatId && socket) {
       socket.emit("leave_chat", currentChatId);
     }
@@ -1117,10 +1365,34 @@ const MessagingComponent = () => {
                       currentChatId={currentChatId}
                     />
 
+                    {isOtherUserTyping && (
+                      <div className={`${isMaximized ? "px-5" : "px-3"} pb-2 flex items-end gap-2`}>
+                        {/* Avatar matching your active user */}
+                        {activeUser?.avatar ? (
+                          <img
+                            src={activeUser.avatar}
+                            alt={activeUser.name || "User"}
+                            className="w-6 h-6 rounded-full object-cover border border-white/10 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-6 h-6 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-[10px] font-medium text-white/70 shrink-0">
+                            {(activeUser?.name || "U").charAt(0).toUpperCase()}
+                          </div>
+                        )}
+
+                        {/* Typing Bubble */}
+                        <div className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.08] shadow-sm">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white/60 animate-[typingPulse_1.4s_ease-in-out_infinite]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-white/60 animate-[typingPulse_1.4s_ease-in-out_0.2s_infinite]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-white/60 animate-[typingPulse_1.4s_ease-in-out_0.4s_infinite]" />
+                        </div>
+                      </div>
+                    )}
+
                     <ChatInput
                       isMaximized={isMaximized}
                       message={message}
-                      onMessageChange={setMessage}
+                      onMessageChange={handleMessageChange}
                       onSend={handleSendMessage}
                       onKeyPress={handleKeyPress}
                       canSendMessages={canSendMessages}
